@@ -2155,7 +2155,7 @@ class ReportApp:
     def _check_for_updates(self, *, automatic=False):
         if self.update_button.instate(["disabled"]):
             return
-        self.update_button.configure(state=tk.DISABLED, text="检查中…")
+        self.update_button.configure(state=tk.DISABLED, text="检查中…", cursor="")
         results = SimpleQueue()
 
         def fetch():
@@ -2171,7 +2171,7 @@ class ReportApp:
                 self.root.after(100, finish)
                 return
 
-            self.update_button.configure(state=tk.NORMAL, text="检查更新")
+            self.update_button.configure(state=tk.NORMAL, text="检查更新", cursor="hand2")
             if isinstance(update, UpdateCheckError):
                 if not automatic:
                     messagebox.showwarning("检查更新", "暂时无法检查更新，请稍后再试。", parent=self.root)
@@ -2257,6 +2257,19 @@ class ReportApp:
         except tk.TclError:
             pass
         style.configure(
+            "Update.TButton",
+            font=(FONT_CN, 10), padding=(14, 5), width=-12,
+            foreground=TEXT, background=CARD, bordercolor=BORDER,
+            lightcolor=BORDER, darkcolor=BORDER, borderwidth=1,
+            relief=tk.SOLID, focuscolor=NAVY,
+        )
+        style.map(
+            "Update.TButton",
+            background=[("disabled", BG), ("pressed", PREVIEW_BG), ("active", BG)],
+            foreground=[("disabled", MUTED)],
+            bordercolor=[("focus", "!disabled", NAVY)],
+        )
+        style.configure(
             "Rounded.TCombobox",
             fieldbackground=CARD, background=CARD, foreground=TEXT,
             arrowcolor=NAVY, bordercolor=CARD, lightcolor=CARD, darkcolor=CARD,
@@ -2328,7 +2341,10 @@ class ReportApp:
         tk.Label(right, text="PDF / PNG / TXT / DOCX", font=(FONT_CN, 9), bg=CARD, fg=MUTED).pack(anchor="e", pady=(2, 0))
         tk.Label(right, text="OwenSalah-sk / OwenTydon", font=(FONT_EN, 8), bg=CARD, fg=MUTED).pack(anchor="e", pady=(3, 0))
 
-        self.update_button = ttk.Button(inner, text="检查更新", command=self._check_for_updates)
+        self.update_button = ttk.Button(
+            inner, text="检查更新", style="Update.TButton",
+            cursor="hand2", command=self._check_for_updates,
+        )
         self.update_button.pack(side=tk.RIGHT, padx=(0, 12))
 
         tk.Frame(self.root, bg=NAVY, height=2).pack(fill=tk.X)
