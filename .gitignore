@@ -11,3 +11,7 @@ dist/
 /assets/*.ico
 /示例输出/*
 !/示例输出/空白模板.txt
+
+# 打包时自动生成，不入库
+/secure_blob.py
+/asset_manifest.py

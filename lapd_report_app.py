@@ -21,6 +21,15 @@ from PIL import Image, ImageDraw, ImageFilter, ImageTk
 
 import report_export as rx
 
+# 运行期保护（打包后生效）。源码里没有这个模块也能正常跑，方便二次开发与调试。
+try:
+    import protect as guard
+except Exception:  # noqa: BLE001
+    guard = None
+
+# 只在打包出来的 exe 里启用保护；源码运行一律放行，不打扰开发
+ENFORCE_PROTECT = bool(getattr(sys, "frozen", False)) and guard is not None
+
 APP_NAME = "洛圣都警察局报告填写器"
 APP_NAME_EN = "LOS SANTOS POLICE DEPARTMENT · REPORT GENERATOR"
 APP_VERSION = "v2.1"
@@ -2559,6 +2568,8 @@ class ReportApp:
         self.status_var.set(f"正在导出 {fmt} …")
         self.root.update_idletasks()
         try:
+            if ENFORCE_PROTECT:
+                guard.verify()
             rx.export_report(fmt, path, data, self.logo_path)
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
@@ -2578,6 +2589,9 @@ class ReportApp:
 
 
 def main():
+    if ENFORCE_PROTECT:
+        guard.start()          # 建窗口之前先做一次校验，并启动后台复查
+
     root = tk.Tk()
     root.withdraw()
     try:

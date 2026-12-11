@@ -73,12 +73,17 @@ python lapd_report_app.py
 ## 项目结构
 
 ```text
+app_entry.py         打包入口：正常启动从密文解出模块，--dev 输密码走明文源码
+boot.py              引导层：解密 marshal 字节码并挂进 sys.modules（exe 里唯一的明文逻辑）
+protect.py           运行期保护：调试器检测、资源指纹、密码放行
 lapd_report_app.py   表单、交互与预览
 report_export.py     PDF、PNG、TXT 和 DOCX 的渲染与导出
+secure_blob.py       打包时自动生成的密文模块（不入库）
+asset_manifest.py    打包时自动生成的资源指纹（不入库）
 assets/              自备素材的文件名和放置说明
 示例输出/            空白报告示例，开发脚本也可在此生成预览
-tools/               开发自检与截图工具
-打包exe.bat          使用自备图标时的 Windows 打包脚本
+tools/               开发自检、截图与打包脚本（pack_code / make_manifest / set_password）
+打包exe.bat          一键打包：加密字节码 → 资源指纹 → PyInstaller
 ```
 
 ## 自备法条库与视觉资源
@@ -87,13 +92,43 @@ tools/               开发自检与截图工具
 
 ## Windows 打包
 
-安装依赖后，在项目目录运行以下命令生成 Windows 可执行文件。已有可分发的 `assets/app.ico` 时，也可双击 `打包exe.bat` 使用自备图标。
+打包分三步：先把源码编译成加密字节码，再生成资源指纹，最后用 PyInstaller 打包。直接双击 `打包exe.bat` 即可，它按顺序跑完三步。
 
 ```bat
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name "洛圣都警察局报告填写器" --add-data "assets;assets" --exclude-module PySide6 --exclude-module shiboken6 lapd_report_app.py
+python tools\pack_code.py       :: 生成 secure_blob.py（密文）
+python tools\make_manifest.py   :: 生成 asset_manifest.py（资源指纹）
+python -m PyInstaller --noconfirm --clean --onefile --windowed --optimize 2 ^
+  --name "洛圣都警察局报告填写器" --icon "assets\app.ico" --add-data "assets;assets" ^
+  --exclude-module PySide6 --exclude-module shiboken6 --exclude-module numpy ^
+  --exclude-module lapd_report_app --exclude-module report_export --exclude-module protect ^
+  --collect-submodules reportlab --collect-data reportlab ^
+  --collect-submodules docx --collect-data docx ^
+  --collect-submodules PIL --collect-submodules xml ^
+  --collect-submodules tkinter --collect-data tkinter ^
+  app_entry.py
 ```
 
 生成文件位于 `dist/`。依赖见 [requirements.txt](requirements.txt)。
+
+三个 `--exclude-module` 不能省：不加的话 PyInstaller 的静态分析会把明文模块一起打进包，加密就白做了。排除之后它收集不到这些模块的依赖，所以要手动补 `--collect-submodules / --collect-data`。
+
+## 代码加密与开发者模式
+
+发布版把界面、渲染、保护三个模块编译成字节码后逐字节异或加密，写进 `secure_blob.py`，exe 里只剩 `boot.py` 这段解密逻辑是明文。运行时解到内存直接 `exec`，不落盘，解完立刻清掉密文，反编译工具看到的是二进制噪声。
+
+- 加密方式：`compile(optimize=2)` → `marshal` → `XOR(SHA256 密钥流)` → base64，密钥每次打包随机生成，写在同一文件的 `SEED_PARTS` 里
+- 解密的入口在 `boot.install()`，解密前先查一次调试器，有人挂着调试器连明文都不解
+- 运行期保护在 `protect.py`：只有「真被挂调试器」或「内置资源被改」才弹窗，正常双击使用零打扰；后台每 8 秒复查一次，导出前再查一次
+- 保护只在打包后的 exe 里生效（`sys.frozen`），源码运行一律放行，方便改代码和调试
+- 原作者输对密码可以继续运行；其他人弹「安全校验」，需联系原作者
+
+设定开发者密码（**打包对外发布前必须做一次**）：
+
+```bat
+python tools\set_password.py 你的密码
+```
+
+公开仓库里 `protect.py` 只放占位摘要，不保存任何真实口令；不设定就打不出能放行的 exe。脚本会把 `_PW_SALT` / `_PW_HASH` / `_PW_ITER`（PBKDF2-SHA256，12 万次迭代）重写一遍，之后必须重新 `pack_code.py` 再打包才生效。源码调试用 `python app_entry.py --dev` 输密码。
 
 ## 许可
 
