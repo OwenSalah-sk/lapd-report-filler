@@ -23,7 +23,7 @@ import report_export as rx
 
 APP_NAME = "洛圣都警察局报告填写器"
 APP_NAME_EN = "LOS SANTOS POLICE DEPARTMENT · REPORT GENERATOR"
-APP_VERSION = "v2.1"
+APP_VERSION = "v2.2"
 
 NAVY = "#0A2A43"
 NAVY_SOFT = "#17456A"
@@ -2086,6 +2086,7 @@ class ReportApp:
         right.pack(side=tk.RIGHT)
         tk.Label(right, text=f"LSPD · {APP_VERSION}", font=(FONT_EN, 10), bg=CARD, fg=NAVY).pack(anchor="e")
         tk.Label(right, text="PDF / PNG / TXT / DOCX", font=(FONT_CN, 9), bg=CARD, fg=MUTED).pack(anchor="e", pady=(2, 0))
+        tk.Label(right, text="© Owen Tydon", font=(FONT_EN, 8), bg=CARD, fg=MUTED).pack(anchor="e", pady=(3, 0))
 
         tk.Frame(self.root, bg=NAVY, height=2).pack(fill=tk.X)
         tk.Frame(self.root, bg=GOLD, height=1).pack(fill=tk.X)
