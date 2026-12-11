@@ -369,11 +369,11 @@ class RoundInput(tk.Frame):
 class RoundCombo(tk.Frame):
     """把 ttk.Combobox 放进圆角容器，视觉上与其它输入框一致。"""
 
-    def __init__(self, parent, values, variable, on_change=None, bg=CARD):
+    def __init__(self, parent, values, variable, on_change=None, bg=CARD, width=180):
         super().__init__(parent, bg=bg)
         self._photo = None
         self.border_color = BORDER
-        self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0, height=38)
+        self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0, height=38, width=width)
         self.canvas.pack(fill=tk.BOTH, expand=True)
         self.background = self.canvas.create_image(0, 0, anchor="nw")
 
@@ -1479,17 +1479,22 @@ class SuspectRow(tk.Frame):
         self.on_change = on_change
         self.index_var = tk.StringVar(value=f"#{index}")
         self.columnconfigure(1, weight=3, uniform="sus")
-        self.columnconfigure(3, weight=4, uniform="sus")
+        self.columnconfigure(2, weight=0, minsize=106)
+        self.columnconfigure(4, weight=4, uniform="sus")
 
         tk.Label(self, textvariable=self.index_var, font=(FONT_CN, 10, "bold"),
                  bg=CARD, fg=MUTED, width=3, anchor="w").grid(row=0, column=0, sticky="w", padx=(0, 6))
 
-        self.name = RoundInput(self, hint="姓名 Name", on_change=on_change, width=140)
+        self.name = RoundInput(self, hint="姓名 Name", on_change=on_change, width=90)
         self.name.grid(row=0, column=1, sticky="ew", padx=(0, 8))
 
+        self.sex_var = tk.StringVar(value="")
+        self.sex = RoundCombo(self, rx.SEX_OPTIONS, self.sex_var, on_change=on_change, width=106)
+        self.sex.grid(row=0, column=2, sticky="ew", padx=(0, 8))
+
         dob_box = tk.Frame(self, bg=CARD)
-        dob_box.grid(row=0, column=2, sticky="ew", padx=(0, 8))
-        self.dob = RoundInput(dob_box, hint="MM/DD/YYYY", on_change=on_change, width=122)
+        dob_box.grid(row=0, column=3, sticky="ew", padx=(0, 8))
+        self.dob = RoundInput(dob_box, hint="MM/DD/YYYY", on_change=on_change, width=120)
         self.dob.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.cal_btn = tk.Button(
             dob_box, image=get_calendar_icon(), bg=CARD, bd=0, relief=tk.FLAT,
@@ -1499,15 +1504,15 @@ class SuspectRow(tk.Frame):
         self.cal_btn.pack(side=tk.LEFT, padx=(4, 0))
         self.dob.widget.bind("<FocusOut>", self._dob_changed, add="+")
 
-        self.charges = ChargeField(self, on_change=on_change, width=300)
-        self.charges.grid(row=0, column=3, sticky="ew", padx=(0, 8))
+        self.charges = ChargeField(self, on_change=on_change, width=160)
+        self.charges.grid(row=0, column=4, sticky="ew", padx=(0, 8))
 
         self.remove_btn = tk.Button(
             self, text="×", font=(FONT_CN, 11), bg=CARD, fg=MUTED, bd=0, relief=tk.FLAT,
             activebackground="#FBEEEE", activeforeground="#B4543C", cursor="hand2",
             padx=6, command=lambda: on_remove(self),
         )
-        self.remove_btn.grid(row=0, column=4, sticky="e")
+        self.remove_btn.grid(row=0, column=5, sticky="e")
         bind_hover_reveal(self, self.remove_btn)
 
     def open_calendar(self):
@@ -1529,22 +1534,25 @@ class SuspectRow(tk.Frame):
 
     def data(self):
         name = self.name.get()
+        sex = self.sex_var.get().strip()
         dob = self.dob.get()
         charges = self.charges.get()
         parsed = parse_date(dob)
         if parsed:
             dob = parsed.strftime("%m/%d/%Y")
-        if name or dob or charges:
+        if name or sex or dob or charges:
             return {
                 "name": name,
+                "sex": sex,
                 "dob": dob,
                 "charges": charges,
                 "charges_list": self.charges.payload(),
             }
         return None
 
-    def fill(self, name="", dob="", charges=""):
+    def fill(self, name="", dob="", charges="", sex=""):
         self.name.set(name)
+        self.sex_var.set(sex if sex in rx.SEX_OPTIONS else "")
         self.dob.set(dob)
         self.charges.set(charges)
 
@@ -1607,7 +1615,8 @@ class SuspectsEditor(tk.Frame):
         for idx, item in enumerate(items or [], 1):
             row = SuspectRow(self.container, idx, self.on_change, self.remove_row)
             row.pack(fill=tk.X, pady=(0, 10))
-            row.fill(item.get("name", ""), item.get("dob", ""), item.get("charges", ""))
+            row.fill(item.get("name", ""), item.get("dob", ""), item.get("charges", ""),
+                     item.get("sex", ""))
             self.rows.append(row)
         if not self.rows:
             self.add_row(focus=False)
@@ -1622,37 +1631,44 @@ class SuspectsEditor(tk.Frame):
 # ---------------------------------------------------------------- 人员编辑
 
 class PersonRow(tk.Frame):
-    """一名涉案警员：姓名 + 警号。"""
+    """一名涉案警员：姓名 + 性别 + 警号。"""
 
     def __init__(self, parent, on_change, on_remove):
         super().__init__(parent, bg=CARD)
         self.on_change = on_change
         self.columnconfigure(0, weight=1, uniform="per")
-        self.columnconfigure(1, weight=0, minsize=150)
+        self.columnconfigure(1, weight=0, minsize=106)
+        self.columnconfigure(2, weight=0, minsize=150)
 
-        self.name = RoundInput(self, hint="姓名 Name", on_change=on_change, width=180)
+        self.name = RoundInput(self, hint="姓名 Name", on_change=on_change, width=150)
         self.name.grid(row=0, column=0, sticky="ew", padx=(0, 8))
 
+        self.sex_var = tk.StringVar(value="")
+        self.sex = RoundCombo(self, rx.SEX_OPTIONS, self.sex_var, on_change=on_change, width=106)
+        self.sex.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+
         self.serial = RoundInput(self, hint="警员编号 Serial#", on_change=on_change, width=140)
-        self.serial.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+        self.serial.grid(row=0, column=2, sticky="ew", padx=(0, 8))
 
         self.remove_btn = tk.Button(
             self, text="×", font=(FONT_CN, 11), bg=CARD, fg=MUTED, bd=0, relief=tk.FLAT,
             activebackground="#FBEEEE", activeforeground="#B4543C", cursor="hand2",
             padx=6, command=lambda: on_remove(self),
         )
-        self.remove_btn.grid(row=0, column=2, sticky="e")
+        self.remove_btn.grid(row=0, column=3, sticky="e")
         bind_hover_reveal(self, self.remove_btn)
 
     def data(self):
         name = self.name.get()
+        sex = self.sex_var.get().strip()
         serial = self.serial.get()
-        if name or serial:
-            return {"name": name, "serial": serial}
+        if name or sex or serial:
+            return {"name": name, "sex": sex, "serial": serial}
         return None
 
-    def fill(self, name="", serial=""):
+    def fill(self, name="", serial="", sex=""):
         self.name.set(name)
+        self.sex_var.set(sex if sex in rx.SEX_OPTIONS else "")
         self.serial.set(serial)
 
 
@@ -1709,7 +1725,7 @@ class PersonEditor(tk.Frame):
         for item in items or []:
             row = PersonRow(self.container, self.on_change, self.remove_row)
             row.pack(fill=tk.X, pady=(0, 10))
-            row.fill(item.get("name", ""), item.get("serial", ""))
+            row.fill(item.get("name", ""), item.get("serial", ""), item.get("sex", ""))
             self.rows.append(row)
         if not self.rows:
             self.add_row(focus=False)
@@ -1724,39 +1740,46 @@ PARTY_ROLES = ["目击者 Witness", "报案人 Reporting Party", "受害人 Vict
 
 
 class PartyRow(tk.Frame):
-    """当事人：身份（目击者 / 报案人 / 受害人）+ 姓名。"""
+    """当事人：身份（目击者 / 报案人 / 受害人）+ 姓名 + 性别。"""
 
     def __init__(self, parent, on_change, on_remove):
         super().__init__(parent, bg=CARD)
         self.on_change = on_change
-        self.columnconfigure(0, weight=0, minsize=200)
+        self.columnconfigure(0, weight=0, minsize=196)
         self.columnconfigure(1, weight=1, uniform="par")
+        self.columnconfigure(2, weight=0, minsize=106)
 
         self.role_var = tk.StringVar(value=PARTY_ROLES[0])
-        self.role = RoundCombo(self, PARTY_ROLES, self.role_var, on_change=on_change)
+        self.role = RoundCombo(self, PARTY_ROLES, self.role_var, on_change=on_change, width=190)
         self.role.grid(row=0, column=0, sticky="ew", padx=(0, 8))
 
-        self.name = RoundInput(self, hint="姓名 Name", on_change=on_change, width=220)
+        self.name = RoundInput(self, hint="姓名 Name", on_change=on_change, width=130)
         self.name.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+
+        self.sex_var = tk.StringVar(value="")
+        self.sex = RoundCombo(self, rx.SEX_OPTIONS, self.sex_var, on_change=on_change, width=106)
+        self.sex.grid(row=0, column=2, sticky="ew", padx=(0, 8))
 
         self.remove_btn = tk.Button(
             self, text="×", font=(FONT_CN, 11), bg=CARD, fg=MUTED, bd=0, relief=tk.FLAT,
             activebackground="#FBEEEE", activeforeground="#B4543C", cursor="hand2",
             padx=6, command=lambda: on_remove(self),
         )
-        self.remove_btn.grid(row=0, column=2, sticky="e")
+        self.remove_btn.grid(row=0, column=3, sticky="e")
         bind_hover_reveal(self, self.remove_btn)
 
     def data(self):
         name = self.name.get()
+        sex = self.sex_var.get().strip()
         if name:
-            return {"role": self.role_var.get(), "name": name}
+            return {"role": self.role_var.get(), "name": name, "sex": sex}
         return None
 
-    def fill(self, role="", name=""):
+    def fill(self, role="", name="", sex=""):
         if role in PARTY_ROLES:
             self.role_var.set(role)
         self.name.set(name)
+        self.sex_var.set(sex if sex in rx.SEX_OPTIONS else "")
 
 
 class PartyEditor(tk.Frame):
@@ -1812,7 +1835,7 @@ class PartyEditor(tk.Frame):
         for item in items or []:
             row = PartyRow(self.container, self.on_change, self.remove_row)
             row.pack(fill=tk.X, pady=(0, 10))
-            row.fill(item.get("role", ""), item.get("name", ""))
+            row.fill(item.get("role", ""), item.get("name", ""), item.get("sex", ""))
             self.rows.append(row)
         if not self.rows:
             self.add_row(focus=False)
@@ -2519,7 +2542,13 @@ class ReportApp:
 
         officers = self.officers.data() if hasattr(self, "officers") else []
         data["officers"] = officers
-        data["officer_name"] = "；".join(o["name"] for o in officers if o.get("name"))
+
+        def _officer_text(item):
+            sex = rx.sex_short(item.get("sex"))
+            name = item.get("name") or ""
+            return f"{name}（{sex}）" if name and sex else name
+
+        data["officer_name"] = "；".join(_officer_text(o) for o in officers if o.get("name"))
         data["officer_serial"] = "；".join(o["serial"] for o in officers if o.get("serial"))
 
         parties = self.parties.data() if hasattr(self, "parties") else []
@@ -2528,10 +2557,12 @@ class ReportApp:
         for party in parties:
             role = party.get("role", "")
             role_zh = role.split(" ")[0] if role else ""
+            sex = rx.sex_short(party.get("sex"))
             if role_zh == "目击者":
-                wits.append(party["name"])
+                wits.append(f"{party['name']}（{sex}）" if sex else party["name"])
             else:
-                vics.append(f"{party['name']}（{role_zh}）" if role_zh else party["name"])
+                tags = "·".join(x for x in (role_zh, sex) if x)
+                vics.append(f"{party['name']}（{tags}）" if tags else party["name"])
         data["victim"] = "；".join(vics)
         data["witness"] = "；".join(wits)
         data["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -2577,22 +2608,22 @@ class ReportApp:
             if key in self.fields:
                 self.fields[key].set(value)
         self.officers.fill([
-            {"name": "M. Alvarez", "serial": "41267"},
-            {"name": "D. Reyes", "serial": "41822"},
+            {"name": "M. Alvarez", "serial": "41267", "sex": "男 male"},
+            {"name": "D. Reyes", "serial": "41822", "sex": "女 female"},
         ])
         self.parties.fill([
-            {"role": "报案人 Reporting Party", "name": "J. Coleman (resident)"},
-            {"role": "受害人 Victim", "name": "J. Coleman (resident)"},
-            {"role": "目击者 Witness", "name": "L. Park"},
+            {"role": "报案人 Reporting Party", "name": "J. Coleman (resident)", "sex": "女 female"},
+            {"role": "受害人 Victim", "name": "J. Coleman (resident)", "sex": "女 female"},
+            {"role": "目击者 Witness", "name": "L. Park", "sex": "男 male"},
         ])
         self.dept_var.set(rx.DEPARTMENTS[2])
         now = datetime.now()
         self.incident.set(date(2026, 12, 10), "22:40")
         self.report_dt.set(date.today(), now.strftime("%H:%M"))
         self.suspects.fill([
-            {"name": "Marcus Reed", "dob": "03/14/1998",
+            {"name": "Marcus Reed", "sex": "男 male", "dob": "03/14/1998",
              "charges": "入室盗窃罪 · 刑法典 (2)04；拒捕罪 · 刑法典 (4)09"},
-            {"name": "Unknown male, 20s", "dob": "",
+            {"name": "Unknown male, 20s", "sex": "男 male", "dob": "",
              "charges": "收受赃物罪 · 刑法典 (2)11"},
         ])
         self.status_var.set("已填入示例数据，右侧可实时查看版式效果。")
