@@ -8,6 +8,7 @@
 import calendar as calendar_mod
 import os
 import re
+import tempfile
 import traceback
 import webbrowser
 from datetime import date, datetime
@@ -2075,13 +2076,49 @@ class ReportApp:
         messagebox.showwarning("无法打开下载链接", f"请在浏览器中打开以下地址：\n{url}", parent=self.root)
 
     # ------------------------------------------------------------ 外观
+    ICON_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+
     def _set_icon(self):
+        """窗口 / 任务栏图标：优先用打包好的 app.ico，缺了就地从 logo 生成一份。"""
         ico = resource_path(os.path.join("assets", "app.ico"))
+        if not os.path.exists(ico):
+            ico = self._build_icon_ico()
+        if not ico:
+            return
         try:
-            if os.path.exists(ico):
-                self.root.iconbitmap(ico)
-        except Exception:
+            self.root.iconbitmap(ico)              # 当前窗口
+            self.root.iconbitmap(default=ico)      # 之后弹出的 Toplevel 也沿用
+        except tk.TclError:
             pass
+
+    def _build_icon_ico(self):
+        """assets/*.ico 被 .gitignore 忽略，新克隆的仓库里没有，运行时从 logo 现场生成。"""
+        src = self._first_logo()
+        if not src:
+            return None
+        target = os.path.join(tempfile.gettempdir(), "lapd_report_app.ico")
+        try:
+            if os.path.exists(target) and os.path.getmtime(target) >= os.path.getmtime(src):
+                return target
+            with Image.open(src) as image:
+                art = image.convert("RGBA")
+            box = art.getbbox()
+            if box:
+                art = art.crop(box)
+            side = max(art.size)
+            canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+            canvas.paste(art, ((side - art.width) // 2, (side - art.height) // 2))
+            canvas.save(target, format="ICO", sizes=self.ICON_SIZES)
+        except (OSError, ValueError, KeyError):
+            return None
+        return target
+
+    def _first_logo(self):
+        for name in ("seal_256.png", "seal_128.png", "seal.png", "lspd-brand.png"):
+            path = resource_path(os.path.join("assets", name))
+            if os.path.exists(path):
+                return path
+        return None
 
     def _init_style(self):
         style = ttk.Style(self.root)
