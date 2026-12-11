@@ -388,12 +388,14 @@ class RoundCombo(tk.Frame):
     ROW_H = 34
     _open = set()          # 当前展开着面板的实例，切换窗口 / 滚动时要统一收起
 
-    def __init__(self, parent, values, variable, on_change=None, bg=CARD, width=180, hint=""):
+    def __init__(self, parent, values, variable, on_change=None, bg=CARD, width=180, hint="",
+                 clear_label=""):
         super().__init__(parent, bg=bg)
         self.values = list(values)
         self.var = variable
         self.on_change = on_change
         self.hint = hint
+        self._clear_label = clear_label
         self.border_color = BORDER
         self._photo = None
         self._popup = None
@@ -515,9 +517,16 @@ class RoundCombo(tk.Frame):
         img = img.resize((width, height), Image.LANCZOS)
         return ImageTk.PhotoImage(img)
 
+    def _rows(self):
+        """面板里的行：(显示文字, 取值)。取值为 None 的行表示清空。"""
+        rows = [(value, value) for value in self.values]
+        if self._clear_label:
+            rows.insert(0, (self._clear_label, None))
+        return rows
+
     def _popup_size(self):
         width = max(90, self.canvas.winfo_width())
-        height = len(self.values) * self.ROW_H + 12
+        height = len(self._rows()) * self.ROW_H + 12
         return width, height
 
     def open(self):
@@ -545,16 +554,18 @@ class RoundCombo(tk.Frame):
         card.create_image(0, 0, image=self._card_photo, anchor="nw")
 
         current = str(self.var.get() or "").strip()
-        self._active = self.values.index(current) if current in self.values else 0
+        rows = self._rows()
+        picked = next((i for i, (_t, val) in enumerate(rows) if (val or "") == current), 0)
+        self._active = picked
         self._slots = []
-        for idx, value in enumerate(self.values):
+        for idx, (text, value) in enumerate(rows):
             top = 6 + idx * self.ROW_H
             # 整行始终是实体矩形，未激活的行填白与卡片同色；靠颜色切换高亮，
             # 这样点到文字右侧的空白也算命中该行
             hl = card.create_rectangle(3, top + 1, width - 4, top + self.ROW_H - 1,
                                        fill="#EDF1F6" if idx == self._active else CARD,
                                        outline="")
-            label = card.create_text(14, top + self.ROW_H // 2, text=value, anchor="w",
+            label = card.create_text(14, top + self.ROW_H // 2, text=text, anchor="w",
                                      font=(FONT_CN, 10),
                                      fill=NAVY if idx == self._active else TEXT)
             card.tag_raise(label)
@@ -606,7 +617,7 @@ class RoundCombo(tk.Frame):
         self.after(220, self._watch_anchor)
 
     def _pick(self, value):
-        self.var.set(value)
+        self.var.set(value or "")
         self.close()
         if self.on_change:
             self.on_change()
@@ -658,15 +669,17 @@ class RoundCombo(tk.Frame):
     def _key_arrow(self, step):
         if not self._is_open() or not self._owns_focus():
             return None
-        if self.values:
-            self._set_active((self._active + step) % len(self.values))
+        total = len(self._rows())
+        if total:
+            self._set_active((self._active + step) % total)
         return "break"
 
     def _key_enter(self):
         if not self._is_open() or not self._owns_focus():
             return None
-        if 0 <= self._active < len(self.values):
-            self._pick(self.values[self._active])
+        rows = self._rows()
+        if 0 <= self._active < len(rows):
+            self._pick(rows[self._active][1])
         return "break"
 
     def _key_toggle(self, event=None):
@@ -1821,7 +1834,8 @@ class SuspectRow(tk.Frame):
         self.name.grid(row=0, column=1, sticky="ew", padx=(0, 8))
 
         self.sex_var = tk.StringVar(value="")
-        self.sex = RoundCombo(self, rx.SEX_OPTIONS, self.sex_var, on_change=on_change, width=106, hint="性别")
+        self.sex = RoundCombo(self, rx.SEX_OPTIONS, self.sex_var, on_change=on_change, width=106,
+                              hint="性别", clear_label="清空 clear")
         self.sex.grid(row=0, column=2, sticky="ew", padx=(0, 8))
 
         dob_box = tk.Frame(self, bg=CARD)
@@ -1976,7 +1990,8 @@ class PersonRow(tk.Frame):
         self.name.grid(row=0, column=0, sticky="ew", padx=(0, 8))
 
         self.sex_var = tk.StringVar(value="")
-        self.sex = RoundCombo(self, rx.SEX_OPTIONS, self.sex_var, on_change=on_change, width=106, hint="性别")
+        self.sex = RoundCombo(self, rx.SEX_OPTIONS, self.sex_var, on_change=on_change, width=106,
+                              hint="性别", clear_label="清空 clear")
         self.sex.grid(row=0, column=1, sticky="ew", padx=(0, 8))
 
         self.serial = RoundInput(self, hint="警员编号 Serial#", on_change=on_change, width=140)
@@ -2089,7 +2104,8 @@ class PartyRow(tk.Frame):
         self.name.grid(row=0, column=1, sticky="ew", padx=(0, 8))
 
         self.sex_var = tk.StringVar(value="")
-        self.sex = RoundCombo(self, rx.SEX_OPTIONS, self.sex_var, on_change=on_change, width=106, hint="性别")
+        self.sex = RoundCombo(self, rx.SEX_OPTIONS, self.sex_var, on_change=on_change, width=106,
+                              hint="性别", clear_label="清空 clear")
         self.sex.grid(row=0, column=2, sticky="ew", padx=(0, 8))
 
         self.remove_btn = tk.Button(
@@ -2577,8 +2593,12 @@ class ReportApp:
             row.charges._outside_click(event)
         if isinstance(clicked, (tk.Entry, tk.Text, ttk.Entry)):
             return
-        if isinstance(clicked.master, (RoundInput, RoundCombo, SearchCombo, ChargeField)):
-            return
+        # 沿祖先链判断：下拉框里的文字 Label 挂在 Canvas 上，只看 master 会漏
+        widget = clicked
+        while widget is not None:
+            if isinstance(widget, (RoundInput, RoundCombo, SearchCombo, ChargeField)):
+                return
+            widget = getattr(widget, "master", None)
         self.root.focus_set()
 
     def _on_wheel(self, event):
