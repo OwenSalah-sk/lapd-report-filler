@@ -397,6 +397,7 @@ class RoundCombo(tk.Frame):
         self.border_color = BORDER
         self._photo = None
         self._popup = None
+        self._focused = False
 
         self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0, height=38,
                                 width=width, cursor="hand2")
@@ -409,12 +410,19 @@ class RoundCombo(tk.Frame):
         self.arrow = self.canvas.create_text(0, 0, text="▾", fill=NAVY,
                                              font=(FONT_EN, 9, "bold"))
 
+        # 单击展开；箭头是画布图元，画布级绑定已经覆盖，不能再单独绑一次
         self.canvas.bind("<Button-1>", lambda _e: self.open())
-        self.canvas.tag_bind(self.arrow, "<Button-1>", lambda _e: self.open())
         self.text.bind("<Button-1>", lambda _e: self.open())
         self.canvas.bind("<Configure>", lambda _e: self._layout())
         self.var.trace_add("write", lambda *_: self._sync_text())
         self.winfo_toplevel().bind("<Button-1>", self._outside_click, add="+")
+
+        # 键盘可达：Tab 能落到控件上，Space / 回车 / F4 / Alt+↓ 打开面板
+        self.canvas.configure(takefocus=1)
+        for seq in ("<space>", "<Return>", "<KP_Enter>", "<F4>", "<Alt-Down>"):
+            self.canvas.bind(seq, self._key_toggle)
+        self.canvas.bind("<FocusIn>", lambda _e: self._set_focus(True))
+        self.canvas.bind("<FocusOut>", lambda _e: self._set_focus(False))
 
         # 键盘支持：展开后 ↑↓ 移动、回车选中、Esc 收起；关闭时不拦截按键
         top = self.winfo_toplevel()
@@ -442,6 +450,19 @@ class RoundCombo(tk.Frame):
             return
         self.border_color = color
         self._layout()
+
+    # -- 聚焦：Tab 落到控件上时描边同步加深，方便看清当前焦点
+    def _set_focus(self, on):
+        if self._focused == on:
+            return
+        self._focused = on
+        self._refresh_border()
+
+    def _refresh_border(self):
+        color = NAVY if (self._focused or self._is_open()) else BORDER
+        if color != self.border_color:
+            self.border_color = color
+            self._layout()
 
     def _sync_text(self):
         value = str(self.var.get() or "").strip()
@@ -583,6 +604,18 @@ class RoundCombo(tk.Frame):
             self._pick(self.values[self._active])
         return "break"
 
+    def _key_toggle(self, event=None):
+        """控件自身拿到焦点时：Space / F4 开合，回车 / Alt+↓ 打开。"""
+        keysym = getattr(event, "keysym", "")
+        alt = bool(getattr(event, "state", 0) & 0x20000)
+        if self._is_open():
+            if keysym in ("space", "F4") or (alt and keysym == "Down"):
+                self.close()
+                return "break"
+            return self._key_enter()
+        self.open()
+        return "break"
+
     def _key_escape(self):
         if not self._is_open():
             return None
@@ -591,7 +624,7 @@ class RoundCombo(tk.Frame):
 
     def close(self):
         RoundCombo._open.discard(self)
-        self._set_border(BORDER)
+        self._refresh_border()
         if self._popup is not None and self._popup.winfo_exists():
             self._popup.destroy()
         self._popup = None
@@ -1014,6 +1047,9 @@ class CalendarPopup(tk.Toplevel):
         elif month > 12:
             year, month = year + 1, 1
         self.view = date(year, month, 1)
+        # 选中日跟着翻页走，日号超出当月天数时夹到月末，避免回车提交上一个月的日期
+        day = min(self.selected.day, calendar_mod.monthrange(year, month)[1])
+        self.selected = date(year, month, day)
         self._refresh()
 
     def _pick(self, row, col):
