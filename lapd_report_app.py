@@ -8,12 +8,11 @@
 import calendar as calendar_mod
 import os
 import re
-import sys
 import traceback
 import webbrowser
 from datetime import date, datetime
 from queue import Empty, SimpleQueue
-from threading import Thread
+from threading import Event, Thread
 from time import monotonic
 
 import tkinter as tk
@@ -1900,80 +1899,105 @@ class PreviewPanel(tk.Frame):
 
 # ---------------------------------------------------------------- 开场动画
 
+OPENING_LOAD_TIMEOUT = 10
+
+
 def play_opening_animation(root, on_complete):
-    if sys.platform == "win32":
-        from ctypes import byref, windll, wintypes
-
-        # Windows 的“动画效果”辅助功能开关。
-        enabled = wintypes.BOOL()
-        if windll.user32.SystemParametersInfoW(0x1042, 0, byref(enabled), 0) and not enabled.value:
-            on_complete()
-            return
-
-    frames = None
-    try:
-        frames = Image.open(resource_path(os.path.join("assets", "opening_animation.png")))
-        photo = ImageTk.PhotoImage(frames, master=root)
-    except (OSError, SyntaxError, EOFError):
-        if frames is not None:
-            frames.close()
-        on_complete()
-        return
-
-    cover = tk.Frame(root, bg=BG)
-    content = tk.Frame(cover, bg=BG)
-    content.place(relx=0.5, rely=0.5, anchor="center")
-
-    tk.Label(content, image=photo, bg=BG, borderwidth=0).pack()
-    tk.Label(content, text=APP_NAME, font=(FONT_CN, 19, "bold"), bg=BG, fg=NAVY).pack(pady=(10, 4))
-    tk.Label(content, text=APP_NAME_EN, font=(FONT_EN, 9), bg=BG, fg=MUTED).pack()
-
-    deadline = None
-    next_frame = 1
+    results = SimpleQueue()
+    cancelled = Event()
+    cover = None
     timer = None
+    photo = None
 
-    def finish(_event=None):
-        cover.destroy()
-        on_complete()
-        return "break"
-
-    def advance():
-        nonlocal deadline, next_frame, timer
-        timer = None
-        if deadline is None:
-            deadline = monotonic()
+    def load_frames():
         try:
-            while next_frame < frames.n_frames:
-                frames.seek(next_frame)
-                next_frame += 1
-                deadline += frames.info.get("duration", 0) / 1000
-                if deadline > monotonic():
-                    photo.paste(frames)
-                    delay = max(1, round((deadline - monotonic()) * 1000))
-                    timer = cover.after(delay, advance)
-                    return
-        except (OSError, SyntaxError, EOFError):
-            pass
-        finish()
-
-    def start(_event):
-        nonlocal timer
-        cover.unbind("<Map>")
-        skip_button.focus_set()
-        timer = cover.after(max(1, round(frames.info.get("duration", 0))), advance)
+            path = resource_path(os.path.join("assets", "opening_animation.png"))
+            with Image.open(path) as image:
+                first = int(image.info.get("default_image", False))
+                frame_count = getattr(image, "n_frames", 1)
+                if frame_count - first < 2:
+                    raise ValueError("开屏动画至少需要两帧")
+                frames = []
+                for index in range(first, frame_count):
+                    if cancelled.is_set():
+                        return
+                    image.seek(index)
+                    frame = image.convert("RGBA")
+                    duration = max(1, round(image.info.get("duration", 0)))
+                    frames.append((frame, duration))
+        except Exception:
+            traceback.print_exc()
+            frames = None
+        if not cancelled.is_set() and monotonic() <= deadline:
+            results.put(frames)
 
     def cleanup(_event):
+        cancelled.set()
         if timer is not None:
             cover.after_cancel(timer)
-        root.unbind("<Escape>", escape_binding)
-        frames.close()
 
-    skip_button = ttk.Button(content, text="跳过（Esc）", command=finish)
-    skip_button.pack(pady=(22, 0))
-    escape_binding = root.bind("<Escape>", finish, add="+")
-    cover.bind("<Map>", start)
-    cover.bind("<Destroy>", cleanup)
-    cover.place(relwidth=1, relheight=1)
+    def finish():
+        try:
+            if cover is not None:
+                cover.destroy()
+        finally:
+            on_complete()
+
+    def advance(frames):
+        nonlocal photo, timer
+        timer = None
+        next_frame = next(frames, None)
+        if next_frame is not None:
+            frame, duration = next_frame
+            try:
+                if photo is None:
+                    photo = ImageTk.PhotoImage(frame, master=root)
+                    animation.configure(image=photo, text="")
+                else:
+                    photo.paste(frame)
+                timer = cover.after(duration, advance, frames)
+                return
+            except Exception:
+                traceback.print_exc()
+        finish()
+
+    def wait_for_frames():
+        nonlocal timer
+        timer = None
+        frames = None
+        try:
+            if not results.empty():
+                frames = results.get_nowait()
+            else:
+                remaining = deadline - monotonic()
+                if remaining > 0:
+                    delay = min(50, max(1, round(remaining * 1000)))
+                    timer = cover.after(delay, wait_for_frames)
+                    return
+        except Exception:
+            traceback.print_exc()
+        if frames is None:
+            finish()
+        else:
+            advance(iter(frames))
+
+    try:
+        cover = tk.Frame(root, bg=BG)
+        cover.bind("<Destroy>", cleanup)
+        content = tk.Frame(cover, bg=BG)
+        content.place(relx=0.5, rely=0.5, anchor="center")
+        animation = tk.Label(content, text="正在加载开屏动画…", font=(FONT_CN, 10),
+                             bg=BG, fg=MUTED, borderwidth=0)
+        animation.pack()
+        tk.Label(content, text=APP_NAME, font=(FONT_CN, 19, "bold"), bg=BG, fg=NAVY).pack(pady=(10, 4))
+        tk.Label(content, text=APP_NAME_EN, font=(FONT_EN, 9), bg=BG, fg=MUTED).pack()
+        cover.place(relwidth=1, relheight=1)
+        deadline = monotonic() + OPENING_LOAD_TIMEOUT
+        Thread(target=load_frames, daemon=True).start()
+        timer = cover.after(0, wait_for_frames)
+    except Exception:
+        traceback.print_exc()
+        finish()
 
 
 # ---------------------------------------------------------------- 主程序
