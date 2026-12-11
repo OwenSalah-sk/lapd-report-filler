@@ -420,13 +420,12 @@ class CheckField(tk.Frame):
             return
         checked = bool(self.var.get())
         lit = self.hover or self.focused
-        active = checked or lit
-        key = (w, h, active, checked, self.focused, self.hover)
+        key = (w, h, checked, self.focused, self.hover)
         if not force and key == self._last_key:
             return
         self._last_key = key
 
-        self.border_color = NAVY if checked else (NAVY_SOFT if lit else BORDER)
+        self.border_color = NAVY if self.focused else (NAVY_SOFT if checked or self.hover else BORDER)
         self._bg_photo = rounded_photo(w, h, RADIUS, self.border_color)
         self.canvas.itemconfigure(self.bg_image, image=self._bg_photo)
 
