@@ -862,8 +862,13 @@ def _text_watermark_layer(size_wh, text, alpha=0.18, angle=30, font_size=34):
 
     font = _pil_font(font_size)
     tw = int(font.getlength(text))
-    tile = Image.new("RGBA", (max(20, tw + 24), int(font_size * 1.7)), (0, 0, 0, 0))
-    ImageDraw.Draw(tile).text((12, 0), text, font=font, fill=(96, 112, 130, 255))
+    pad = 24
+    tile = Image.new("RGBA", (max(20, tw + pad + 2), int(font_size * 1.7)), (0, 0, 0, 0))
+    # 描边 1px 同色 = 加粗，且不依赖系统是否装了粗体字重
+    ImageDraw.Draw(tile).text(
+        (12, 0), text, font=font, fill=(96, 112, 130, 255),
+        stroke_width=1, stroke_fill=(96, 112, 130, 255),
+    )
     tile = tile.rotate(angle, expand=True, resample=Image.BICUBIC)
 
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
