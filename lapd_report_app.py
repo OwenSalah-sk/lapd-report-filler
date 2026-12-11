@@ -415,23 +415,54 @@ class RoundCombo(tk.Frame):
         self.text.bind("<Button-1>", lambda _e: self.open())
         self.canvas.bind("<Configure>", lambda _e: self._layout())
         self.var.trace_add("write", lambda *_: self._sync_text())
-        self.winfo_toplevel().bind("<Button-1>", self._outside_click, add="+")
 
         # 键盘可达：Tab 能落到控件上，Space / 回车 / F4 / Alt+↓ 打开面板
         self.canvas.configure(takefocus=1)
         for seq in ("<space>", "<Return>", "<KP_Enter>", "<F4>", "<Alt-Down>"):
             self.canvas.bind(seq, self._key_toggle)
         self.canvas.bind("<FocusIn>", lambda _e: self._set_focus(True))
-        self.canvas.bind("<FocusOut>", lambda _e: self._set_focus(False))
+        self.canvas.bind("<FocusOut>", self._on_focus_out)
 
-        # 键盘支持：展开后 ↑↓ 移动、回车选中、Esc 收起；关闭时不拦截按键
-        top = self.winfo_toplevel()
-        top.bind("<Down>", lambda _e: self._key_arrow(1), add="+")
-        top.bind("<Up>", lambda _e: self._key_arrow(-1), add="+")
-        top.bind("<Return>", lambda _e: self._key_enter(), add="+")
-        top.bind("<KP_Enter>", lambda _e: self._key_enter(), add="+")
-        top.bind("<Escape>", lambda _e: self._key_escape(), add="+")
+        # 根窗口上的按键 / 点击回调只挂一次，再分派给当前展开的实例
+        RoundCombo._install(self.winfo_toplevel())
         self._sync_text()
+
+    # -- 根窗口回调（类级别，避免每建一个下拉就往根窗口叠一层）
+    @classmethod
+    def _install(cls, top):
+        if getattr(top, "_roundcombo_hooked", False):
+            return
+        top._roundcombo_hooked = True
+        top.bind("<Down>", lambda _e: cls._dispatch("arrow", 1), add="+")
+        top.bind("<Up>", lambda _e: cls._dispatch("arrow", -1), add="+")
+        top.bind("<Return>", lambda _e: cls._dispatch("enter"), add="+")
+        top.bind("<KP_Enter>", lambda _e: cls._dispatch("enter"), add="+")
+        top.bind("<Escape>", lambda _e: cls._dispatch("escape"), add="+")
+        top.bind("<Button-1>", cls._dispatch_click, add="+")
+
+    @classmethod
+    def _dispatch(cls, action, step=0):
+        for inst in list(cls._open):
+            try:
+                if not inst._is_open():
+                    continue
+                if action == "arrow":
+                    return inst._key_arrow(step)
+                if action == "enter":
+                    return inst._key_enter()
+                return inst._key_escape()
+            except tk.TclError:
+                cls._open.discard(inst)
+        return None
+
+    @classmethod
+    def _dispatch_click(cls, event):
+        for inst in list(cls._open):
+            try:
+                inst._outside_click(event)
+            except tk.TclError:
+                cls._open.discard(inst)
+        return None
 
     # -- 外框
     def _layout(self):
@@ -494,6 +525,7 @@ class RoundCombo(tk.Frame):
             self.close()
             return
         RoundCombo.close_all()          # 同时只留一个展开的面板
+        self.canvas.focus_set()         # 鼠标点开的也要拿到焦点，↑↓ 回车才有效
         self._set_border(NAVY)
         width, height = self._popup_size()
 
@@ -517,9 +549,11 @@ class RoundCombo(tk.Frame):
         self._slots = []
         for idx, value in enumerate(self.values):
             top = 6 + idx * self.ROW_H
+            # 整行始终是实体矩形，未激活的行填白与卡片同色；靠颜色切换高亮，
+            # 这样点到文字右侧的空白也算命中该行
             hl = card.create_rectangle(3, top + 1, width - 4, top + self.ROW_H - 1,
-                                       fill="#EDF1F6", outline="",
-                                       state="normal" if idx == self._active else "hidden")
+                                       fill="#EDF1F6" if idx == self._active else CARD,
+                                       outline="")
             label = card.create_text(14, top + self.ROW_H // 2, text=value, anchor="w",
                                      font=(FONT_CN, 10),
                                      fill=NAVY if idx == self._active else TEXT)
@@ -587,18 +621,49 @@ class RoundCombo(tk.Frame):
         self._active = max(0, min(index, len(self._slots) - 1))
         for idx, (hl, label) in enumerate(self._slots):
             on = idx == self._active
-            self._popup_card.itemconfigure(hl, state="normal" if on else "hidden")
+            self._popup_card.itemconfigure(hl, fill="#EDF1F6" if on else CARD)
             self._popup_card.itemconfigure(label, fill=NAVY if on else TEXT)
 
-    def _key_arrow(self, step):
+    def _owns_focus(self):
+        """焦点还在本控件或它弹出的面板里，才响应键盘，避免误选到隐藏的面板。"""
+        try:
+            widget = self.focus_get()
+        except (tk.TclError, KeyError):
+            return False
+        while widget is not None:
+            if widget is self.canvas or widget is self.text or widget is self._popup:
+                return True
+            if widget is self.winfo_toplevel():
+                return False
+            widget = getattr(widget, "master", None)
+        return False
+
+    def _on_focus_out(self, _event=None):
+        self._set_focus(False)
+        self.after_idle(self._close_if_focus_left)
+
+    def _close_if_focus_left(self):
         if not self._is_open():
+            return
+        try:
+            widget = self.focus_get()
+        except (tk.TclError, KeyError):
+            return
+        if widget is None:
+            # 整个窗口失焦由根窗口的 FocusOut 统一处理，这里不再插手
+            return
+        if not self._owns_focus():
+            self.close()
+
+    def _key_arrow(self, step):
+        if not self._is_open() or not self._owns_focus():
             return None
         if self.values:
             self._set_active((self._active + step) % len(self.values))
         return "break"
 
     def _key_enter(self):
-        if not self._is_open():
+        if not self._is_open() or not self._owns_focus():
             return None
         if 0 <= self._active < len(self.values):
             self._pick(self.values[self._active])
@@ -2479,9 +2544,16 @@ class ReportApp:
         self.root.after(120, self._start_focus)
 
     def _on_root_focus_out(self, event):
-        """整个窗口失焦（切到别的程序）时把展开的下拉收起。"""
-        if event.widget is self.root:
-            RoundCombo.close_all()
+        """整个窗口失焦（切到别的程序）时把展开的下拉收起；焦点在控件间移动不算。"""
+        if event.widget is not self.root:
+            return
+        try:
+            still = self.root.focus_get()
+        except (tk.TclError, KeyError):
+            still = None
+        if still is not None:
+            return
+        RoundCombo.close_all()
 
     def _split_start(self, event):
         self._drag_origin = event.x_root - self.left.winfo_width()
