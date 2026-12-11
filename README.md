@@ -32,7 +32,7 @@ python lapd_report_app.py
 - 全站字体为方正小标宋简体（缺字体时自动回退微软雅黑 / 宋体），英文与数字用 Times New Roman；主标题 19px 纯黑加粗、板块标题 13px 纯黑加粗、字段标签 9px 纯黑常规、正文与输入 11px
 - 次要文字统一 #737373（白底对比度 4.7:1，达到 WCAG AA），标题纯黑 #000000，正文 #171717
 - 三处滚动条（左侧表单、右侧预览、罪名候选列表）都是自绘胶囊条：整宽 16px、轨道与滑块同宽 12px 严丝合缝、圆角半圆端头、悬停加深
-- 点任意空白处即可关闭罪名列表和部门搜索面板，不必找关闭按钮
+- 点击空白处可退出当前输入并收起罪名列表或部门搜索面板，已填写的内容会保留
 - 滚轮按指针所在的一侧生效：指针在左栏（含空白处、卡片留白）就滚表单，在右栏就滚预览；多行文本框仍优先自己滚
 - 预览与导出文档里的每个小标题都是中英双语（中文在上 / 英文在下，纯文本为「中文 - ENGLISH」），例如「涉案嫌疑人 / SUSPECTS」「案情经过 / NARRATIVE」
 - 罪名胶囊按字数自适应宽度，单枚最宽不超过半行，所以短罪名一行能并排两个；特别长的罪名独占一行完整显示
@@ -40,7 +40,7 @@ python lapd_report_app.py
 - 预览、PNG、PDF 和 DOCX 支持两种可选水印。提供 `assets/seal.png` 时，页面中央显示 25% 不透明度的徽章水印（见 [assets/README.md](assets/README.md)）。在「06 水印」输入文字后，文字以 15% 不透明度、30° 倾斜平铺，并通过蒙版膨胀加粗 1px，兼容 Pillow 的内置位图字体。TXT 为纯文本，不带水印。
 - 日期字段右侧带日历按钮，点开为下拉日历表（可翻月、今日高亮、选中深蓝，底部有「今天」一键回填当日日期）；日期下方常驻 `MM/DD/YYYY` 预览行，支持 `2026-12-10`、`12/10/26`、`12-10-2026` 等写法，输入后自动规范为 `12/10/2026`；时间支持 `2240 → 22:40`
 - 候选列表与输入框之间固定留 56 px 空位，避免挡住中文输入法的候选条；输入框靠近窗口底部时列表自动翻到输入框上方显示
-- 左侧表单与右侧预览之间不再画分隔竖条（也不留悬停色），但**按住两栏交界处仍可横拉**调整左右宽度，双击交界处回到默认 730 px
+- 拖动两栏之间的把手可调整左右宽度，双击把手可将表单恢复到默认宽度 730 px
 - 排版节奏：字段标签距输入框 6 px，字段组之间留 18 px；同级多行（人员 / 嫌疑人 / 当事人）只用留白分隔、不画横线，板块之间才有一条极淡的 hairline
 - 短字段按内容长度定宽：警号固定 150 px 与姓名同排、出生日期固定宽度、当事人身份选择固定 200 px，不再平均铺满
 - 每行的删除「×」默认隐藏，指针移到该行才淡入，其余行保持干净
@@ -81,19 +81,19 @@ report_export.py     PDF、PNG、TXT 和 DOCX 的渲染与导出
 assets/              自备素材的文件名和放置说明
 示例输出/            空白报告示例，开发脚本也可在此生成预览
 tools/               开发自检与截图工具
-打包exe.bat          使用自备图标时的 Windows 打包脚本
+打包exe.bat          Windows 打包脚本，支持自备图标
 ```
 
 ## 自备法条库与视觉资源
 
-公开仓库提供源码和空白模板。罪名可直接输入后按 Enter，也可导入有权使用的服务器法条库，启用搜索与多选。原压缩包的法条库整理自 [EOSA WIKI](https://www.yuque.com/eosawiki/eosa/xidfk8gifgapog91)。资源路径与 JSON 示例见 [assets/README.md](assets/README.md)。
+公开版自带徽章与《圣安地列斯州法典》条款索引，可按中英文标题、法典名称或条款编号搜索与多选。也可输入自定义罪名后按 Enter。可用有权使用的 `penal_code.json` 覆盖内置索引。资源路径与 JSON 示例见 [assets/README.md](assets/README.md)。原压缩包的法条库整理自 [EOSA WIKI](https://www.yuque.com/eosawiki/eosa/xidfk8gifgapog91)。
 
 ## Windows 打包
 
-安装依赖后，在项目目录运行以下命令生成 Windows 可执行文件。已有可分发的 `assets/app.ico` 时，也可双击 `打包exe.bat` 使用自备图标。
+安装依赖后，可双击 `打包exe.bat` 生成 Windows 可执行文件。脚本会优先使用自备的 `assets/app.ico`，其次使用内置徽章。也可手动运行以下命令。
 
 ```bat
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name "洛圣都警察局报告填写器" --add-data "assets;assets" --exclude-module PySide6 --exclude-module shiboken6 lapd_report_app.py
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name "洛圣都警察局报告填写器" --icon "assets/lspd-brand.png" --add-data "assets;assets" --add-data "LICENSE;." --exclude-module PySide6 --exclude-module shiboken6 lapd_report_app.py
 ```
 
 生成文件位于 `dist/`。依赖见 [requirements.txt](requirements.txt)。

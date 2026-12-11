@@ -24,47 +24,68 @@ def _app_dir() -> str:
     return os.path.dirname(os.path.abspath(__file__))
 
 
+def resource_path(relative: str) -> str:
+    app_dir = _app_dir()
+    external = os.path.join(app_dir, relative)
+    if os.path.isfile(external):
+        return external
+    return os.path.join(getattr(sys, "_MEIPASS", app_dir), relative)
+
+
 _PENAL_CACHE = None
 
 
 def load_penal_code() -> list:
-    """读取罪名条目：优先 exe 同目录的 penal_code.json，其次内置 assets 版本。"""
+    """优先读取自备法条库，无可用条目时使用内置角色扮演法条库。"""
     global _PENAL_CACHE
     if _PENAL_CACHE is not None:
         return _PENAL_CACHE
-    paths = [
-        os.path.join(_app_dir(), "penal_code.json"),
-        os.path.join(getattr(sys, "_MEIPASS", ""), "assets", "penal_code.json"),
-        os.path.join(_app_dir(), "assets", "penal_code.json"),
-    ]
-    items = []
-    for path in paths:
-        if not os.path.exists(path):
-            continue
+    app_dir = _app_dir()
+    bundled = getattr(sys, "_MEIPASS", app_dir)
+    paths = (
+        os.path.join(app_dir, "penal_code.json"),
+        os.path.join(app_dir, "assets", "penal_code.json"),
+        os.path.join(bundled, "assets", "penal_code.json"),
+        os.path.join(bundled, "assets", "default_penal_code.json"),
+    )
+    for path in dict.fromkeys(paths):
         try:
             with open(path, encoding="utf-8-sig") as fh:
                 raw = json.load(fh)
-        except Exception:
+        except (OSError, ValueError):
             continue
         entries = raw.get("charges", []) if isinstance(raw, dict) else raw
-        for entry in entries or []:
+        if not isinstance(entries, list):
+            continue
+        items = []
+        for entry in entries:
             if not isinstance(entry, dict):
                 continue
             zh = str(entry.get("zh", "") or "").strip()
             en = str(entry.get("en", "") or "").strip()
             code = str(entry.get("code", "") or "").strip()
             if zh or en:
-                items.append({"zh": zh, "en": en, "code": code})
+                item = {"zh": zh, "en": en, "code": code}
+                if entry.get("volume"):
+                    item["volume"] = str(entry["volume"]).strip()
+                items.append(item)
         if items:
-            break
-    _PENAL_CACHE = items
-    return items
+            _PENAL_CACHE = items
+            return items
+    _PENAL_CACHE = []
+    return _PENAL_CACHE
+
+
+def charge_citation(entry: dict) -> str:
+    code = entry.get("code") or ""
+    volume = entry.get("volume") or ""
+    return f"{volume} {code}" if volume and code else code
 
 
 def charge_label(entry: dict) -> str:
     """条目在文档里显示的文字：中文罪名（条款号）。"""
     zh = entry.get("zh") or entry.get("en") or ""
-    code = entry.get("code") or ""
+    code = charge_citation(entry)
     return f"{zh} · {code}" if code else zh
 
 

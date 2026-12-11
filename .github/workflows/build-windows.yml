@@ -34,7 +34,19 @@ jobs:
         run: >-
           python -m PyInstaller --noconfirm --clean --onefile --windowed
           --name "$env:APP_NAME" --add-data "assets:assets" --add-data "LICENSE:."
+          --icon "assets/lspd-brand.png"
           --exclude-module PySide6 --exclude-module shiboken6 lapd_report_app.py
+
+      - name: Verify bundled resources
+        run: |
+          $archive = pyi-archive_viewer -l "dist/$env:APP_NAME.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Could not inspect the packaged EXE." }
+          foreach ($resource in @('lspd-brand.png', 'default_penal_code.json')) {
+            $pattern = 'assets[\\/]+' + [regex]::Escape($resource)
+            if (-not ($archive | Select-String -Pattern $pattern -Quiet)) {
+              throw "Missing packaged resource: $resource"
+            }
+          }
 
       - name: Verify the packaged window opens
         run: |

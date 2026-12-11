@@ -110,7 +110,58 @@ check("department count", len(rx.DEPARTMENTS) == 8, str(len(rx.DEPARTMENTS)))
 ui.dept_var.set(rx.DEPARTMENTS[3])
 check("department in data", ui.collect()["department"] == rx.DEPARTMENTS[3])
 
-# 6. 四格式导出
+# 6. 可点击最后一项，空白处退出输入和收起浮层
+combo = ui.dept_combo
+combo.canvas.event_generate("<Button-1>", x=10, y=10)
+root.update()
+last = combo._rows[-1]
+label = last.winfo_children()[0]
+check("last department fully visible",
+      label.winfo_height() == label.winfo_reqheight()
+      and label.winfo_rooty() + label.winfo_height() <= combo._popup.winfo_rooty() + combo._popup.winfo_height())
+label.event_generate("<Button-1>", x=5, y=5)
+root.update()
+check("Internal Affairs Division selected", ui.dept_var.get() == rx.DEPARTMENTS[-1])
+combo.canvas.event_generate("<Button-1>", x=10, y=10)
+root.update()
+ui.preview.canvas.event_generate("<Button-1>", x=1, y=1)
+root.update()
+check("blank click closes department search", combo._popup is None)
+
+case_input = ui.fields["case_no"]
+case_input.widget.focus_force()
+root.update()
+ui.preview.canvas.event_generate("<Button-1>", x=1, y=1)
+root.update()
+check("blank click leaves the field and preserves its value",
+      root.focus_get() == root and case_input.border_color == app.BORDER and case_input.get() == "DR-2026-7788")
+
+charges = ui.suspects.rows[0].charges
+check("law library contains the supplied volumes", len(charges.library) == 464)
+check("search by English title", any(entry["zh"] == "入室盗窃罪" for entry in charges._filter("Burglary")))
+overlapping = {rx.charge_citation(entry) for entry in charges._filter("(2)04")}
+check("same article number is qualified by volume", {"刑法典 (2)04", "车辆法 (2)04"} <= overlapping)
+charges.entry.focus_force()
+root.update()
+check("focusing the charge field opens the catalogue", charges._popup is not None and charges._popup.winfo_ismapped())
+ui.preview.canvas.event_generate("<Button-1>", x=1, y=1)
+root.update()
+check("blank click closes catalogue and releases focus", not charges._matches and root.focus_get() == root)
+
+# 7. 分栏把手连续移动，快速拖动时也按起点计算
+splitter = ui.splitter
+start = splitter.winfo_rootx() + splitter.winfo_width() // 2
+width = ui.left.winfo_width()
+splitter.event_generate("<Button-1>", x=9, y=30, rootx=start, time=1000)
+splitter.event_generate("<B1-Motion>", x=45, y=30, rootx=start + 36)
+splitter.event_generate("<B1-Motion>", x=99, y=30, rootx=start + 90)
+splitter.event_generate("<ButtonRelease-1>", x=99, y=30, rootx=start + 90, time=1200)
+root.update()
+check("divider drag tracks the full pointer movement", ui.left.winfo_width() == width + 90,
+      str(ui.left.winfo_width()))
+
+# 8. 徽章和四格式导出
+check("default badge loaded in UI and preview", ui.logo_image is not None and os.path.isfile(ui.preview.logo_path))
 ui.fill_sample()
 data = ui.collect()
 tmp = tempfile.mkdtemp(prefix="lapd_")

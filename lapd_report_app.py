@@ -20,10 +20,11 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageDraw, ImageFilter, ImageTk
 
 import report_export as rx
+from report_export import resource_path
 
 APP_NAME = "洛圣都警察局报告填写器"
 APP_NAME_EN = "LOS SANTOS POLICE DEPARTMENT · REPORT GENERATOR"
-APP_VERSION = "v0.1.0"
+APP_VERSION = "v0.1.1"
 
 NAVY = "#0A2A43"
 NAVY_SOFT = "#17456A"
@@ -46,6 +47,7 @@ CARD_RADIUS = 12
 
 SCROLL_W = 16      # 自绘滚动条整宽
 SCROLL_TRACK = 12  # 轨道宽（滑块同宽，严丝合缝）
+FORM_WIDTH = 730
 
 
 def resolve_fonts(root):
@@ -60,11 +62,6 @@ def resolve_fonts(root):
             FONT_CN = name
             return
 
-
-
-def resource_path(relative: str) -> str:
-    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-    return os.path.join(base, relative)
 
 
 # ---------------------------------------------------------------- 圆角绘制
@@ -261,6 +258,7 @@ class RoundInput(tk.Frame):
             self.window = self.canvas.create_window(14, 10, window=self.widget, anchor="nw", width=80)
 
         self.canvas.bind("<Configure>", lambda _e: self._layout())
+        self.canvas.bind("<Button-1>", lambda _e: self.focus())
         self.widget.bind("<FocusIn>", self._on_focus_in)
         self.widget.bind("<FocusOut>", self._on_focus_out)
         self.widget.bind("<KeyRelease>", lambda _e: self._changed())
@@ -478,8 +476,6 @@ def bind_hover_reveal(container, button, target="#94A2B4", steps=5, delay=18):
 class SearchCombo(tk.Frame):
     """点开后面板顶部固定一个搜索框，边打边过滤，回车取首条。"""
 
-    ROW_H = 30
-
     def __init__(self, parent, values, variable, on_change=None, placeholder="搜索…", bg=CARD):
         super().__init__(parent, bg=bg)
         self.values = list(values)
@@ -555,6 +551,7 @@ class SearchCombo(tk.Frame):
                                fg=MUTED, insertbackground=NAVY, highlightthickness=0)
         self.search.pack(fill=tk.X, ipady=4)
         self.search.insert(0, self.placeholder)
+        self.search.selection_range(0, tk.END)
         self._ph = True
         tk.Frame(body, bg="#EDF1F6", height=1).pack(fill=tk.X)
 
@@ -565,6 +562,7 @@ class SearchCombo(tk.Frame):
         self._active = 0
         self._fill_rows()
 
+        self.search.bind("<Button-1>", lambda _e: self._clear_search_hint())
         self.search.bind("<KeyRelease>", self._on_type)
         self.search.bind("<Down>", lambda _e: self._nav(1))
         self.search.bind("<Up>", lambda _e: self._nav(-1))
@@ -573,27 +571,25 @@ class SearchCombo(tk.Frame):
         self.search.bind("<Escape>", lambda _e: self.close())
         self.search.bind("<FocusOut>", lambda _e: self.after(120, self._maybe_close))
 
-        pop.deiconify()
         self._place()
-        pop.update()
-        self.after(30, self._place)
+        pop.deiconify()
+        pop.update_idletasks()
         self.search.focus_force()
+
     def _place(self):
         if self._popup is None or not self._popup.winfo_exists():
             return
-        if not self.winfo_ismapped():
-            self.after(30, self._place)
-            return
         width = max(320, self.canvas.winfo_width())
-        rows = max(1, len(self._filtered))
-        height = 42 + min(rows, 7) * self.ROW_H + 8
-        x = self.canvas.winfo_rootx()
+        for row in self._rows:
+            row.winfo_children()[0].configure(wraplength=width - 16)
+        self._popup.update_idletasks()
+        height = self._popup.winfo_reqheight()
+        x = min(self.canvas.winfo_rootx(), self.winfo_screenwidth() - width - 8)
         y = self.canvas.winfo_rooty() + self.canvas.winfo_height() + 6
         if y + height > self.winfo_screenheight() - 10:
             above = self.canvas.winfo_rooty() - height - 6
             y = above if above > 10 else max(10, self.winfo_screenheight() - height - 10)
-        self._popup.geometry(f"{width}x{height}+{x}+{y}")
-        self._popup.lift()
+        self._popup.geometry(f"{width}x{height}+{max(0, x)}+{y}")
         self._popup.attributes("-topmost", True)
 
     def _fill_rows(self):
@@ -601,12 +597,11 @@ class SearchCombo(tk.Frame):
             child.destroy()
         self._rows = []
         for idx, value in enumerate(self._filtered):
-            row = tk.Frame(self._home, bg=CARD, cursor="hand2", height=self.ROW_H)
+            row = tk.Frame(self._home, bg=CARD, cursor="hand2")
             row.pack(fill=tk.X)
-            row.pack_propagate(False)
             label = tk.Label(row, text=value, font=(FONT_CN, 10), bg=CARD, fg=TEXT,
-                             anchor="w", padx=4)
-            label.pack(side=tk.LEFT, fill=tk.Y)
+                             anchor="w", justify=tk.LEFT, padx=6, pady=6)
+            label.pack(fill=tk.X)
             row.bind("<Button-1>", lambda _e, i=idx: self._pick(i))
             row.bind("<Enter>", lambda _e, i=idx: self._hover(i))
             label.bind("<Button-1>", lambda _e, i=idx: self._pick(i))
@@ -636,14 +631,21 @@ class SearchCombo(tk.Frame):
         self._style_rows()
         return "break"
 
-    def _on_type(self, event):
-        if event.keysym in ("Up", "Down", "Return", "KP_Enter", "Escape"):
-            return "break"
+    def _clear_search_hint(self):
         if self._ph:
             self._ph = False
             self.search.delete(0, tk.END)
             self.search.configure(fg=TEXT)
-        query = self.search.get().strip().casefold()
+
+    def _on_type(self, event):
+        if event.keysym in ("Up", "Down", "Return", "KP_Enter", "Escape"):
+            return "break"
+        text = self.search.get()
+        if self._ph and text == self.placeholder:
+            return "break"
+        self._ph = False
+        self.search.configure(fg=TEXT)
+        query = text.strip().casefold()
         self._filtered = [v for v in self.values if query in v.casefold()] if query else list(self.values)
         self._active = 0
         self._fill_rows()
@@ -674,10 +676,10 @@ class SearchCombo(tk.Frame):
                                                   self._popup.winfo_pointery())
         except tk.TclError:
             inside = None
-        if inside is not None:
+        if ChargeField._within(inside, self._popup):
             return
         try:
-            if self._popup.focus_displayof() is not None:
+            if ChargeField._within(self._popup.focus_get(), self._popup):
                 return
         except tk.TclError:
             pass
@@ -1024,7 +1026,6 @@ class ChargeField(tk.Frame):
         self.entry.bind("<KP_Enter>", self._accept)
         self.entry.bind("<Escape>", lambda _e: self._hide_popup())
         self.entry.bind("<BackSpace>", self._backspace)
-        self.winfo_toplevel().bind("<Button-1>", self._outside_click, add="+")
         self._redraw()
 
     # -- 点空白处关闭
@@ -1143,13 +1144,10 @@ class ChargeField(tk.Frame):
     def _on_click(self, _event=None):
         """点进输入框就展开全部条款；已聚焦时再点也重新展开。"""
         self.entry.focus_set()
-        if self.entry.get().strip():
-            return "break"
-        self._clear_placeholder()
-        self._matches = self._filter("")
-        self._active = 0
-        self._show_popup()
-        return "break"
+        if self._focused:
+            self._matches = self._filter(self.entry.get().strip())
+            self._active = 0
+            self._show_popup()
 
     def _on_focus_in(self, _event=None):
         self._focused = True
@@ -1167,15 +1165,12 @@ class ChargeField(tk.Frame):
         self._redraw()
 
     def _maybe_hide(self):
-        if self._focused:
+        popup = self._popup
+        if self._focused or popup is None or not popup.winfo_ismapped():
             return
-        if self._popup is not None and self._popup.winfo_exists():
-            try:
-                if self._popup.focus_displayof() is None and self._popup.winfo_containing(
-                        self._popup.winfo_pointerx(), self._popup.winfo_pointery()) is None:
-                    self._hide_popup()
-            except tk.TclError:
-                self._hide_popup()
+        pointer = popup.winfo_containing(*popup.winfo_pointerxy())
+        if not self._within(pointer, popup) and not self._within(popup.focus_get(), popup):
+            self._hide_popup()
 
     def _on_key(self, event):
         if self._ph:
@@ -1184,8 +1179,6 @@ class ChargeField(tk.Frame):
             return
         self._redraw()
         query = "" if self._ph else self.entry.get().strip()
-        if event.keysym == "BackSpace" and not query:
-            return
         matches = self._filter(query)
         if matches:
             self._matches = matches
@@ -1208,7 +1201,7 @@ class ChargeField(tk.Frame):
             return list(self.library)
         hits = []
         for entry in self.library:
-            blob = f"{entry.get('zh','')} {entry.get('en','')} {entry.get('code','')}".casefold()
+            blob = f"{entry.get('zh', '')} {entry.get('en', '')} {rx.charge_citation(entry)}".casefold()
             if q in blob:
                 hits.append(entry)
         return hits
@@ -1284,9 +1277,9 @@ class ChargeField(tk.Frame):
         row = tk.Frame(self._home, bg=CARD, cursor="hand2")
         row.pack_propagate(False)
         title = tk.Label(row, font=(FONT_CN, 11), bg=CARD, fg=TEXT, anchor="w", padx=12)
-        title.pack(side=tk.LEFT, fill=tk.Y)
         code = tk.Label(row, font=(FONT_CN, 9), bg=CARD, fg=MUTED, anchor="e", padx=12)
         code.pack(side=tk.RIGHT, fill=tk.Y)
+        title.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         row._title, row._code, row._index = title, code, -1
         row.bind("<Button-1>", lambda _e, w=row: self._pick(w._index))
         row.bind("<Enter>", lambda _e, w=row: self._hover(w._index))
@@ -1315,7 +1308,7 @@ class ChargeField(tk.Frame):
             except tk.TclError:
                 top = 0.0
             want = min(self.VISIBLE + 2, total)
-            start = max(0, min(total - want, int(round(top * total))))
+            start = max(0, min(total - want, int(top * total)))
             while len(self._pool) < want:
                 self._pool.append(self._make_row())
             for k, row in enumerate(self._pool):
@@ -1326,7 +1319,7 @@ class ChargeField(tk.Frame):
                 entry = self._matches[idx]
                 row._index = idx
                 row._title.configure(text=entry.get("zh") or entry.get("en") or "")
-                row._code.configure(text=entry.get("code") or "")
+                row._code.configure(text=rx.charge_citation(entry))
                 row.place(x=0, y=idx * self.ROW_H, relwidth=1.0, height=self.ROW_H)
             self._rows = self._pool[:want]
             self._style_rows()
@@ -1398,7 +1391,8 @@ class ChargeField(tk.Frame):
         text = "" if self._ph else self.entry.get().strip()
         if text:
             for entry in self.library:
-                if text in (entry.get("zh"), entry.get("en"), entry.get("code"), rx.charge_label(entry)):
+                if text in (entry.get("zh"), entry.get("en"), entry.get("code"),
+                            rx.charge_citation(entry), rx.charge_label(entry)):
                     self.add(entry)
                     return "break"
             self.add({"zh": text, "en": "", "code": ""})
@@ -1451,7 +1445,8 @@ class ChargeField(tk.Frame):
         for part in parts:
             hit = None
             for entry in self.library:
-                if part in (entry.get("zh"), entry.get("en"), entry.get("code"), rx.charge_label(entry)):
+                if part in (entry.get("zh"), entry.get("en"), entry.get("code"),
+                            rx.charge_citation(entry), rx.charge_label(entry)):
                     hit = entry
                     break
             self.tags.append(dict(hit) if hit else {"zh": part, "en": "", "code": ""})
@@ -1985,6 +1980,8 @@ class ReportApp:
         self.fields = {}
         self.last_dir = os.path.join(os.path.expanduser("~"), "Desktop")
         self.logo_path = resource_path(os.path.join("assets", "seal.png"))
+        if not os.path.isfile(self.logo_path):
+            self.logo_path = resource_path(os.path.join("assets", "lspd-brand.png"))
 
         self.root.title(f"{APP_NAME}  |  {APP_NAME_EN}")
         self.root.geometry("1500x940")
@@ -2070,12 +2067,12 @@ class ReportApp:
         if not os.path.exists(seal_png):
             seal_png = self.logo_path
         try:
-            self.logo_image = ImageTk.PhotoImage(
-                Image.open(seal_png).convert("RGBA").resize((46, 46), Image.LANCZOS)
-            )
-            tk.Label(inner, image=self.logo_image, bg=CARD).pack(side=tk.LEFT, padx=(0, 12))
-        except Exception:
+            with Image.open(seal_png) as image:
+                self.logo_image = ImageTk.PhotoImage(image.convert("RGBA").resize((46, 46), Image.LANCZOS))
+        except (OSError, tk.TclError):
             self.logo_image = None
+        if self.logo_image is not None:
+            tk.Label(inner, image=self.logo_image, bg=CARD).pack(side=tk.LEFT, padx=(0, 12))
 
         titles = tk.Frame(inner, bg=CARD)
         titles.pack(side=tk.LEFT)
@@ -2095,7 +2092,7 @@ class ReportApp:
         main = tk.Frame(self.root, bg=BG)
         main.pack(fill=tk.BOTH, expand=True)
 
-        left = tk.Frame(main, bg=BG, width=730)
+        left = tk.Frame(main, bg=BG, width=FORM_WIDTH)
         left.pack(side=tk.LEFT, fill=tk.Y)
         left.pack_propagate(False)
         self.left = left
@@ -2116,13 +2113,16 @@ class ReportApp:
         self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(window, width=e.width))
         self.canvas.bind("<MouseWheel>", self._on_wheel)
 
-        # 中缝：视觉上不留痕，但保留横拉功能（光标提示 + 双击复位）
-        splitter = tk.Frame(main, bg=BG, width=6, cursor="sb_h_double_arrow")
+        splitter = tk.Canvas(main, bg=PREVIEW_BG, width=18, highlightthickness=0,
+                             cursor="sb_h_double_arrow")
         splitter.pack(side=tk.LEFT, fill=tk.Y)
         self.splitter = splitter
+        grip = splitter.create_line(0, 0, 0, 0, fill="#8291A4", width=2, capstyle=tk.ROUND)
+        splitter.bind("<Configure>", lambda e: splitter.coords(
+            grip, e.width // 2, e.height // 2 - 15, e.width // 2, e.height // 2 + 15))
         splitter.bind("<Button-1>", self._split_start)
         splitter.bind("<B1-Motion>", self._split_drag)
-        splitter.bind("<Double-Button-1>", lambda _e: self.left.configure(width=730))
+        splitter.bind("<Double-Button-1>", self._split_reset)
 
         right = tk.Frame(main, bg=PREVIEW_BG)
         right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -2131,18 +2131,34 @@ class ReportApp:
 
         self._build_form(self.form)
         self._bind_wheel(self.form)
+        self.root.bind("<Button-1>", self._form_click, add="+")
         self.root.bind("<MouseWheel>", self._wheel_anywhere, add="+")
         self.root.after(120, self._start_focus)
 
     def _split_start(self, event):
-        self._drag_x = event.x_root
+        self._drag_origin = event.x_root - self.left.winfo_width()
 
     def _split_drag(self, event):
-        total = self.root.winfo_width()
-        width = self.left.winfo_width() + (event.x_root - self._drag_x)
-        width = max(520, min(width, max(560, total - 420)))
+        self._size_form(event.x_root - self._drag_origin)
+
+    def _split_reset(self, event):
+        self._size_form(FORM_WIDTH)
+        self._drag_origin = event.x_root - FORM_WIDTH
+
+    def _size_form(self, width):
+        available = self.splitter.master.winfo_width() - self.splitter.winfo_width() - 420
+        width = max(520, min(width, available))
         self.left.configure(width=width)
-        self._drag_x = event.x_root
+
+    def _form_click(self, event):
+        clicked = event.widget
+        for row in self.suspects.rows:
+            row.charges._outside_click(event)
+        if isinstance(clicked, (tk.Entry, tk.Text, ttk.Entry)):
+            return
+        if isinstance(clicked.master, (RoundInput, RoundCombo, SearchCombo, ChargeField)):
+            return
+        self.root.focus_set()
 
     def _on_wheel(self, event):
         # 窗口未激活时不响应滚轮，避免鼠标悬停时被其它窗口的滚动带走
@@ -2494,9 +2510,9 @@ class ReportApp:
         self.report_dt.set(date.today(), now.strftime("%H:%M"))
         self.suspects.fill([
             {"name": "Marcus Reed", "dob": "03/14/1998",
-             "charges": "入室盗窃罪 · (2)04；拒捕罪 · (4)08"},
+             "charges": "入室盗窃罪 · 刑法典 (2)04；拒捕罪 · 刑法典 (4)09"},
             {"name": "Unknown male, 20s", "dob": "",
-             "charges": "收受赃物罪 · (2)11"},
+             "charges": "收受赃物罪 · 刑法典 (2)11"},
         ])
         self.status_var.set("已填入示例数据，右侧可实时查看版式效果。")
         self.schedule_preview()
