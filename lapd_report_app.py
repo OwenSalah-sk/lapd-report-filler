@@ -6,11 +6,15 @@
 """
 
 import calendar as calendar_mod
+import hashlib
 import os
 import re
+import tempfile
 import traceback
 import webbrowser
 from datetime import date, datetime
+from io import BytesIO
+from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
 from time import monotonic
@@ -19,7 +23,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import filedialog, messagebox, ttk
 
-from PIL import Image, ImageDraw, ImageFilter, ImageTk
+from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageTk
 
 import report_export as rx
 from release_update import UpdateCheckError, check_for_update
@@ -2194,13 +2198,57 @@ class ReportApp:
         messagebox.showwarning("无法打开下载链接", f"请在浏览器中打开以下地址：\n{url}", parent=self.root)
 
     # ------------------------------------------------------------ 外观
+    ICON_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+
     def _set_icon(self):
+        """窗口 / 任务栏图标：优先用打包好的 app.ico，缺了就地从 logo 生成一份。"""
         ico = resource_path(os.path.join("assets", "app.ico"))
+        if not os.path.isfile(ico):
+            ico = self._build_icon_ico()
+        if not ico:
+            return
         try:
-            if os.path.exists(ico):
-                self.root.iconbitmap(ico)
-        except Exception:
+            self.root.iconbitmap(ico)              # 当前窗口
+            self.root.iconbitmap(default=ico)      # 之后弹出的 Toplevel 也沿用
+        except tk.TclError:
             pass
+
+    def _build_icon_ico(self):
+        """assets/*.ico 被 .gitignore 忽略，新克隆的仓库里没有，运行时从 logo 现场生成。"""
+        src = self._first_logo()
+        if not src:
+            return None
+        try:
+            source = Path(src).read_bytes()
+            digest = hashlib.sha256(source).hexdigest()
+            cache_dir = Path(tempfile.gettempdir())
+            target = cache_dir / f"lapd_report_app-{digest}.ico"
+            if target.is_file():
+                return str(target)
+
+            with Image.open(BytesIO(source)) as image:
+                art = image.convert("RGBA")
+            box = art.getbbox()
+            if box:
+                art = art.crop(box)
+            side = self.ICON_SIZES[-1][0]
+            art = ImageOps.contain(art, (side, side), Image.Resampling.LANCZOS)
+            canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+            canvas.paste(art, ((side - art.width) // 2, (side - art.height) // 2))
+            with tempfile.TemporaryDirectory(dir=cache_dir) as temp_dir:
+                staged = Path(temp_dir) / target.name
+                canvas.save(staged, format="ICO", sizes=self.ICON_SIZES)
+                os.replace(staged, target)
+        except (OSError, ValueError, KeyError):
+            return None
+        return str(target)
+
+    def _first_logo(self):
+        for name in ("seal_256.png", "seal_128.png", "seal.png", "lspd-brand.png"):
+            path = resource_path(os.path.join("assets", name))
+            if os.path.isfile(path):
+                return path
+        return None
 
     def _init_style(self):
         style = ttk.Style(self.root)
