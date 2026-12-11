@@ -392,11 +392,11 @@ class CheckField(tk.Frame):
         self.bg_image = self.canvas.create_image(0, 0, anchor="nw")
         self.box_image = self.canvas.create_image(14, 0, anchor="nw")
         self.label = self.canvas.create_text(46, 0, anchor="w", text=text,
-                                             font=(FONT_CN, 11), fill=INK)
+                                             font=(FONT_CN, 11), fill=MUTED)
         self.sub_label = None
         if sub:
             self.sub_label = self.canvas.create_text(46, 0, anchor="w", text=sub,
-                                                     font=(FONT_CN, 9), fill=MUTED)
+                                                     font=(FONT_CN, 11), fill=MUTED)
 
         self.canvas.bind("<Configure>", lambda _e: self._layout(force=True))
         self.canvas.bind("<Button-1>", self._toggle)
@@ -441,10 +441,10 @@ class CheckField(tk.Frame):
         if self.sub_label is not None:
             self.canvas.coords(self.label, 46, h // 2)
             box_left, _t, box_right, _b = self.canvas.bbox(self.label)
-            self.canvas.coords(self.sub_label, box_right + 8, h // 2 + 1)
+            self.canvas.coords(self.sub_label, box_right + 6, h // 2)
         else:
             self.canvas.coords(self.label, 46, h // 2)
-        self.canvas.itemconfigure(self.label, fill=NAVY if checked else INK)
+        self.canvas.itemconfigure(self.label, fill=MUTED)
 
     def _set_hover(self, on):
         if self.hover == on:
