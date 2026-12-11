@@ -143,6 +143,7 @@ ZH_LABELS = {
     "NO.": "序号",
     "NAME": "姓名",
     "DOB": "出生日期",
+    "SEX": "性别",
     "CHARGES / STATUS": "罪名 / 状态",
     "PROPERTY / VEHICLE INVOLVED": "涉案财物 / 车辆",
     "NARRATIVE": "案情经过",
@@ -160,6 +161,27 @@ def bi_plain(label: str) -> str:
     """纯文本用：中文 - ENGLISH"""
     zh = zh_of(label)
     return f"{zh} - {label}" if zh else label
+
+
+# 性别：界面下拉给的是「男 male / 女 female」，导出统一成 male / female
+SEX_CHOICES = {"male": "男 male", "female": "女 female"}
+SEX_ZH = {"male": "男", "female": "女"}
+SEX_EN = {"male": "Male", "female": "Female"}
+
+
+def sex_key(raw) -> str:
+    """将支持的性别标记归一成 male / female。"""
+    text = " ".join(str(raw or "").lower().split())
+    if text in ("female", "f", "famale", "女", "女 female"):
+        return "female"
+    if text in ("male", "m", "男", "男 male"):
+        return "male"
+    return ""
+
+
+def sex_short(raw) -> str:
+    """中文短标注：男 / 女。"""
+    return SEX_ZH.get(sex_key(raw), "")
 
 # (左标签, 左字段, 右标签, 右字段)
 PAIR_ROWS = [
@@ -232,11 +254,13 @@ def _value(data: dict, key: str) -> str:
 
 
 def _first_officer(data: dict) -> str:
-    """签字栏用第一名涉案警员的姓名。"""
-    raw = str(data.get("officer_name", "") or "").strip()
+    """表单提供签字栏姓名，旧版数据沿用警员姓名栏。"""
+    if "officer_signer" in data:
+        return str(data["officer_signer"] or "").strip() or EMPTY
+    raw = str(data.get("officer_name") or "").strip()
     for sep in ("；", ";", "、", "/"):
         if sep in raw:
-            raw = raw.split(sep)[0]
+            raw = raw.split(sep, 1)[0]
             break
     return raw.strip() or EMPTY
 
@@ -262,14 +286,16 @@ def _suspects(data: dict) -> list:
             continue
         name = str(item.get("name", "") or "").strip()
         dob = _fmt_dt(str(item.get("dob", "") or "").strip())
+        sex = sex_key(item.get("sex"))
         charges = str(item.get("charges", "") or "").strip()
         lines = [str(x).strip() for x in (item.get("charges_list") or []) if str(x).strip()]
         if not lines and charges:
             lines = [part.strip() for part in re.split(r"[；;\n]", charges) if part.strip()]
         numbered = [f"{idx}. {text}" for idx, text in enumerate(lines, 1)]
-        if name or dob or charges or lines:
+        if name or dob or sex or charges or lines:
             out.append({
                 "name": name,
+                "sex": sex,
                 "dob": dob,
                 "charges": "；".join(lines) if lines else charges,
                 "charges_lines": numbered,
@@ -367,6 +393,8 @@ def build_text(data: dict) -> str:
     if suspects:
         for idx, person in enumerate(suspects, 1):
             out.append(f"#{idx}  {person['name'] or 'UNKNOWN'}")
+            if person["sex"]:
+                out.append(f"    {zh_of('SEX')} - SEX: {SEX_EN[person['sex']]}")
             if person["dob"]:
                 out.append(f"    {zh_of('DOB')} - DOB: {person['dob']}")
             if person["charges"]:
@@ -608,6 +636,7 @@ def export_pdf(path: str, data: dict, logo_path: str = None) -> str:
         [
             bi_para("NO.", st_th, 5.0),
             bi_para("NAME", st_th, 5.0),
+            bi_para("SEX", st_th, 5.0),
             bi_para("DOB", st_th, 5.0),
             bi_para("CHARGES / STATUS", st_th, 5.0),
         ]
@@ -618,6 +647,7 @@ def export_pdf(path: str, data: dict, logo_path: str = None) -> str:
                 [
                     Paragraph(str(idx), st_td),
                     Paragraph(esc(person["name"] or EMPTY), st_td),
+                    Paragraph(esc(SEX_EN.get(person["sex"], EMPTY)), st_td),
                     Paragraph(esc(person["dob"] or EMPTY), st_td),
                     Paragraph("<br/>".join(esc(x) for x in (person["charges_lines"] or [EMPTY]))
                               or EMPTY, st_td),
@@ -630,9 +660,10 @@ def export_pdf(path: str, data: dict, logo_path: str = None) -> str:
                 "",
                 "",
                 "",
+                "",
             ]
         )
-    suspects_table = Table(suspect_rows, colWidths=[10 * mm, 52 * mm, 26 * mm, 86 * mm])
+    suspects_table = Table(suspect_rows, colWidths=[10 * mm, 44 * mm, 22 * mm, 24 * mm, 74 * mm])
     suspect_styles = [
         ("BACKGROUND", (0, 0), (-1, 0), light_soft),
         ("GRID", (0, 0), (-1, -1), 0.5, border),
@@ -1073,21 +1104,24 @@ def _build_page_image(data: dict, logo_path: str = None):
             draw.text((en_x, y + 14), SUSPECT_TITLE, font=f_head_en, fill=(201, 214, 228))
         y += head_h
 
-        col_no, col_name, col_dob = 70, 430, 250
-        col_charge = CW - col_no - col_name - col_dob
+        col_no, col_name, col_sex, col_dob = 70, 392, 112, 218
+        col_charge = CW - col_no - col_name - col_sex - col_dob
         th_h = 58
         if draw is not None:
             label_fill((M, y, W - M, y + th_h))
             draw.rectangle([M, y, W - M, y + th_h], fill=None)
             draw.line([M, y, M + CW, y], fill=border, width=2)
             draw.line([M, y + th_h, M + CW, y + th_h], fill=border, width=2)
-            for xx in (M, M + col_no, M + col_no + col_name, M + col_no + col_name + col_dob, M + CW):
+            for xx in (M, M + col_no, M + col_no + col_name,
+                       M + col_no + col_name + col_sex,
+                       M + col_no + col_name + col_sex + col_dob, M + CW):
                 draw.line([xx, y, xx, y + th_h], fill=border, width=2)
             for hx, text in (
                 (M + 12, "NO."),
                 (M + col_no + 12, "NAME"),
-                (M + col_no + col_name + 12, "DOB"),
-                (M + col_no + col_name + col_dob + 12, "CHARGES / STATUS"),
+                (M + col_no + col_name + 12, "SEX"),
+                (M + col_no + col_name + col_sex + 12, "DOB"),
+                (M + col_no + col_name + col_sex + col_dob + 12, "CHARGES / STATUS"),
             ):
                 draw.text((hx, y + 8), zh_of(text), font=f_label, fill=muted)
                 draw.text((hx, y + 30), text, font=f_label_en, fill=muted)
@@ -1096,25 +1130,33 @@ def _build_page_image(data: dict, logo_path: str = None):
         if suspects:
             for idx, person in enumerate(suspects, 1):
                 name_lines = _wrap_px(person["name"] or EMPTY, f_value, col_name - 26)
+                sex_text = SEX_EN.get(person["sex"], EMPTY)
+                sex_lines = _wrap_px(sex_text, f_value, col_sex - 26)
                 dob_lines = _wrap_px(person["dob"] or EMPTY, f_value, col_dob - 26)
                 chg_lines = []
                 for line in (person["charges_lines"] or [EMPTY]):
                     chg_lines.extend(_wrap_px(line, f_value, col_charge - 26))
-                body_lines = max(len(name_lines), len(dob_lines), len(chg_lines))
+                body_lines = max(len(name_lines), len(sex_lines), len(dob_lines), len(chg_lines))
                 row_h = max(1, body_lines) * 30 + 36
                 if draw is not None:
                     draw.rectangle([M, y, M + CW, y + row_h], fill=None)
                     draw.line([M, y, M + CW, y], fill=border, width=2)
                     draw.line([M, y + row_h, M + CW, y + row_h], fill=border, width=2)
-                    for xx in (M, M + col_no, M + col_no + col_name, M + col_no + col_name + col_dob, M + CW):
+                    for xx in (M, M + col_no, M + col_no + col_name,
+                               M + col_no + col_name + col_sex,
+                               M + col_no + col_name + col_sex + col_dob, M + CW):
                         draw.line([xx, y, xx, y + row_h], fill=border, width=2)
                     draw.text((M + 12, y + 10), str(idx), font=f_value, fill=muted)
                     for i, ln in enumerate(name_lines):
                         draw.text((M + col_no + 12, y + 10 + i * 30), ln, font=f_value, fill=ink)
+                    for i, ln in enumerate(sex_lines):
+                        draw.text((M + col_no + col_name + 12, y + 10 + i * 30), ln,
+                                  font=f_value, fill=ink)
                     for i, ln in enumerate(dob_lines):
-                        draw.text((M + col_no + col_name + 12, y + 10 + i * 30), ln, font=f_value, fill=ink)
+                        draw.text((M + col_no + col_name + col_sex + 12, y + 10 + i * 30), ln,
+                                  font=f_value, fill=ink)
                     for i, ln in enumerate(chg_lines):
-                        draw.text((M + col_no + col_name + col_dob + 12, y + 10 + i * 30), ln,
+                        draw.text((M + col_no + col_name + col_sex + col_dob + 12, y + 10 + i * 30), ln,
                                   font=f_value, fill=ink)
                 y += row_h
         else:
@@ -1549,9 +1591,9 @@ def export_docx(path: str, data: dict, logo_path: str = None) -> str:
     cell_borders(head_cell)
     write_bi_cell(head_cell, SUSPECT_TITLE, 7.5, 6, WHITE, "#C9D6E4")
 
-    suspect_table = doc.add_table(rows=1 + max(1, len(suspects)), cols=4)
-    fix_layout(suspect_table, (1.2, 5.6, 2.9, content_w - 9.7))
-    for idx, text in enumerate(("NO.", "NAME", "DOB", "CHARGES / STATUS")):
+    suspect_table = doc.add_table(rows=1 + max(1, len(suspects)), cols=5)
+    fix_layout(suspect_table, (1.2, 4.9, 1.6, 2.4, content_w - 10.1))
+    for idx, text in enumerate(("NO.", "NAME", "SEX", "DOB", "CHARGES / STATUS")):
         cell = suspect_table.rows[0].cells[idx]
         cell_borders(cell)
         shade(cell, "#F1F5FA")
@@ -1563,8 +1605,9 @@ def export_docx(path: str, data: dict, logo_path: str = None) -> str:
                 cell_borders(cell)
             write_cell(cells[0], str(r), 9, False, MUTED, "Arial")
             write_cell(cells[1], person["name"] or EMPTY, 9.5)
-            write_cell(cells[2], person["dob"] or EMPTY, 9.5)
-            write_cell(cells[3], "\n".join(person["charges_lines"] or [EMPTY]), 9.5)
+            write_cell(cells[2], SEX_EN.get(person["sex"], EMPTY), 9.5)
+            write_cell(cells[3], person["dob"] or EMPTY, 9.5)
+            write_cell(cells[4], "\n".join(person["charges_lines"] or [EMPTY]), 9.5)
     else:
         cells = suspect_table.rows[1].cells
         merged = cells[0].merge(cells[-1])

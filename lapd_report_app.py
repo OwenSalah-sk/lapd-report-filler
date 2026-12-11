@@ -12,7 +12,7 @@ import re
 import tempfile
 import traceback
 import webbrowser
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from queue import Empty, SimpleQueue
@@ -226,6 +226,16 @@ class RoundBar(tk.Canvas):
         return "break"
 
 
+def _forward_form_wheel(widget, event):
+    parent = widget.master
+    while parent is not None:
+        if isinstance(parent, tk.Canvas) and parent.cget("yscrollcommand"):
+            parent.event_generate("<MouseWheel>", delta=event.delta)
+            break
+        parent = parent.master
+    return "break"
+
+
 # ---------------------------------------------------------------- 圆角输入框
 
 class RoundInput(tk.Frame):
@@ -270,7 +280,7 @@ class RoundInput(tk.Frame):
         self.widget.bind("<FocusOut>", self._on_focus_out)
         self.widget.bind("<KeyRelease>", lambda _e: self._changed())
         if kind == "text":
-            self.widget.bind("<MouseWheel>", self._wheel)
+            self.widget.bind("<MouseWheel>", lambda event: _forward_form_wheel(self, event))
 
         if hint:
             self._show_hint()
@@ -331,10 +341,6 @@ class RoundInput(tk.Frame):
         if self.hint and not self.get():
             self._show_hint()
         self._changed()
-
-    def _wheel(self, event):
-        self.widget.yview_scroll(int(-1 * (event.delta / 120)), "units")
-        return "break"
 
     def _changed(self):
         if self.on_change:
@@ -490,36 +496,94 @@ class CheckField(tk.Frame):
 # ---------------------------------------------------------------- 圆角下拉框
 
 class RoundCombo(tk.Frame):
-    """把 ttk.Combobox 放进圆角容器，视觉上与其它输入框一致。"""
+    """圆角下拉框：闭合态与输入框同一套描边，展开列表也是同款白底圆角卡片。"""
 
-    def __init__(self, parent, values, variable, on_change=None, bg=CARD):
+    ROW_H = 34
+    _open = set()          # 当前展开着面板的实例，切换窗口 / 滚动时要统一收起
+
+    def __init__(self, parent, values, variable, on_change=None, bg=CARD, width=180, hint="",
+                 clear_label=""):
         super().__init__(parent, bg=bg)
-        self._photo = None
+        self.values = list(values)
+        self.var = variable
+        self.on_change = on_change
+        self.hint = hint
+        self._clear_label = clear_label
         self.border_color = BORDER
-        self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0, height=38)
+        self._photo = None
+        self._popup = None
+        self._focused = False
+        self._anchor_after = None
+        self._focus_after = None
+
+        self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0, height=38,
+                                width=width, cursor="hand2")
         self.canvas.pack(fill=tk.BOTH, expand=True)
         self.background = self.canvas.create_image(0, 0, anchor="nw")
 
-        self.combo = ttk.Combobox(
-            self.canvas, textvariable=variable, values=values, state="readonly",
-            font=(FONT_CN, 10), style="Rounded.TCombobox",
-        )
-        self.window = self.canvas.create_window(14, 19, window=self.combo, anchor="w", width=80)
+        self.text = tk.Label(self.canvas, text="", bg=CARD, fg=TEXT, anchor="w",
+                             font=(FONT_CN, 10), bd=0, cursor="hand2")
+        self.window = self.canvas.create_window(14, 19, window=self.text, anchor="w", width=80)
         self.arrow = self.canvas.create_text(0, 0, text="▾", fill=NAVY,
                                              font=(FONT_EN, 9, "bold"))
-        self.canvas.tag_bind(self.arrow, "<Button-1>", lambda _e: self._popup())
 
-        self.combo.bind("<<ComboboxSelected>>", lambda _e: on_change() if on_change else None)
-        self.combo.bind("<FocusIn>", lambda _e: self._set_border(NAVY))
-        self.combo.bind("<FocusOut>", lambda _e: self._set_border(BORDER))
+        # 单击展开；箭头是画布图元，画布级绑定已经覆盖，不能再单独绑一次
+        self.canvas.bind("<Button-1>", lambda _e: self.open())
+        self.text.bind("<Button-1>", lambda _e: self.open())
         self.canvas.bind("<Configure>", lambda _e: self._layout())
+        self._text_trace = self.var.trace_add("write", lambda *_: self._sync_text())
 
-    def _popup(self):
-        try:
-            self.combo.tk.call("ttk::combobox::Post", self.combo)
-        except tk.TclError:
-            self.combo.event_generate("<Button-1>")
+        # 键盘可达：Tab 能落到控件上，Space / 回车 / F4 / Alt+↓ 打开面板
+        self.canvas.configure(takefocus=1)
+        for seq in ("<space>", "<F4>", "<Alt-Down>"):
+            self.canvas.bind(seq, self._key_toggle)
+        for seq in ("<Return>", "<KP_Enter>"):
+            self.canvas.bind(seq, self._key_confirm)
+        self.canvas.bind("<FocusIn>", lambda _e: self._set_focus(True))
+        self.canvas.bind("<FocusOut>", self._on_focus_out)
 
+        # 根窗口上的按键 / 点击回调只挂一次，再分派给当前展开的实例
+        RoundCombo._install(self.winfo_toplevel())
+        self._sync_text()
+
+    # -- 根窗口回调（类级别，避免每建一个下拉就往根窗口叠一层）
+    @classmethod
+    def _install(cls, top):
+        if getattr(top, "_roundcombo_hooked", False):
+            return
+        top._roundcombo_hooked = True
+        top.bind("<Down>", lambda _e: cls._dispatch("arrow", 1), add="+")
+        top.bind("<Up>", lambda _e: cls._dispatch("arrow", -1), add="+")
+        top.bind("<Return>", lambda _e: cls._dispatch("enter"), add="+")
+        top.bind("<KP_Enter>", lambda _e: cls._dispatch("enter"), add="+")
+        top.bind("<Escape>", lambda _e: cls._dispatch("escape"), add="+")
+        top.bind("<Button-1>", cls._dispatch_click, add="+")
+
+    @classmethod
+    def _dispatch(cls, action, step=0):
+        for inst in list(cls._open):
+            try:
+                if not inst._is_open():
+                    continue
+                if action == "arrow":
+                    return inst._key_arrow(step)
+                if action == "enter":
+                    return inst._key_enter()
+                return inst._key_escape()
+            except tk.TclError:
+                cls._open.discard(inst)
+        return None
+
+    @classmethod
+    def _dispatch_click(cls, event):
+        for inst in list(cls._open):
+            try:
+                inst._outside_click(event)
+            except tk.TclError:
+                cls._open.discard(inst)
+        return None
+
+    # -- 外框
     def _layout(self):
         w = self.canvas.winfo_width()
         h = self.canvas.winfo_height()
@@ -527,13 +591,267 @@ class RoundCombo(tk.Frame):
             return
         self._photo = rounded_photo(w, h, RADIUS, self.border_color)
         self.canvas.itemconfigure(self.background, image=self._photo)
-        self.canvas.coords(self.window, 14, h // 2)
-        self.canvas.itemconfigure(self.window, width=max(40, w - 46), height=24)
+        self.canvas.coords(self.window, 16, h // 2)
+        self.canvas.itemconfigure(self.window, width=max(30, w - 44), height=24)
         self.canvas.coords(self.arrow, w - 20, h // 2)
 
     def _set_border(self, color):
+        if self.border_color == color:
+            return
         self.border_color = color
         self._layout()
+
+    # -- 聚焦：Tab 落到控件上时描边同步加深，方便看清当前焦点
+    def _set_focus(self, on):
+        if self._focused == on:
+            return
+        self._focused = on
+        self._refresh_border()
+
+    def _refresh_border(self):
+        color = NAVY if (self._focused or self._is_open()) else BORDER
+        if color != self.border_color:
+            self.border_color = color
+            self._layout()
+
+    def _sync_text(self):
+        value = str(self.var.get() or "").strip()
+        self.text.configure(text=value or self.hint, fg=TEXT if value else MUTED)
+
+    # -- 展开列表：自绘圆角卡片，和输入框同一套描边
+    # 透明色取近白，边缘抗锯齿混色和白色背景几乎无差，不会出现彩色描边
+    BGKEY = "#FDFDFD"
+
+    def _card_image(self, width, height):
+        scale = 4
+        img = Image.new("RGB", (width * scale, height * scale), self.BGKEY)
+        draw = ImageDraw.Draw(img)
+        pad = 2 * scale
+        draw.rounded_rectangle(
+            [pad, pad, width * scale - pad - 1, height * scale - pad - 1],
+            radius=RADIUS * scale, fill=CARD, outline=BORDER, width=2 * scale,
+        )
+        img = img.resize((width, height), Image.LANCZOS)
+        return ImageTk.PhotoImage(img)
+
+    def _rows(self):
+        """面板里的行：(显示文字, 取值)。取值为 None 的行表示清空。"""
+        rows = [(value, value) for value in self.values]
+        if self._clear_label:
+            rows.insert(0, (self._clear_label, None))
+        return rows
+
+    def _popup_size(self):
+        width = max(90, self.canvas.winfo_width())
+        height = len(self._rows()) * self.ROW_H + 12
+        return width, height
+
+    def open(self):
+        if self._is_open():
+            self.close()
+            return
+        if not self.winfo_ismapped():
+            return
+        RoundCombo.close_all()          # 同时只留一个展开的面板
+        self.canvas.focus_set()         # 鼠标点开的也要拿到焦点，↑↓ 回车才有效
+        self._set_border(NAVY)
+        width, height = self._popup_size()
+
+        pop = tk.Toplevel(self)
+        pop.withdraw()
+        pop.overrideredirect(True)
+        pop.configure(bg=self.BGKEY)
+        try:
+            pop.attributes("-transparentcolor", self.BGKEY)
+        except tk.TclError:
+            pop.configure(bg=CARD)
+
+        card = tk.Canvas(pop, bg=self.BGKEY, highlightthickness=0, bd=0,
+                         width=width, height=height, cursor="hand2")
+        card.pack()
+        self._card_photo = self._card_image(width, height)
+        card.create_image(0, 0, image=self._card_photo, anchor="nw")
+
+        current = str(self.var.get() or "").strip()
+        rows = self._rows()
+        picked = next((i for i, (_t, val) in enumerate(rows) if (val or "") == current), 0)
+        self._active = picked
+        self._slots = []
+        for idx, (text, value) in enumerate(rows):
+            top = 6 + idx * self.ROW_H
+            # 整行始终是实体矩形，未激活的行填白与卡片同色；靠颜色切换高亮，
+            # 这样点到文字右侧的空白也算命中该行
+            hl = card.create_rectangle(3, top + 1, width - 4, top + self.ROW_H - 1,
+                                       fill="#EDF1F6" if idx == self._active else CARD,
+                                       outline="")
+            label = card.create_text(14, top + self.ROW_H // 2, text=text, anchor="w",
+                                     font=(FONT_CN, 10),
+                                     fill=NAVY if idx == self._active else TEXT)
+            card.tag_raise(label)
+            for tag in (hl, label):
+                card.tag_bind(tag, "<Button-1>", lambda _e, v=value: self._pick(v))
+                card.tag_bind(tag, "<Enter>", lambda _e, i=idx: self._set_active(i))
+            self._slots.append((hl, label))
+
+        pop.bind("<Escape>", lambda _e: self.close())
+        pop.bind("<MouseWheel>", lambda event: _forward_form_wheel(self, event))
+        self._popup = pop
+        self._popup_card = card
+        RoundCombo._open.add(self)
+        self._anchor = self.canvas.winfo_rootx(), self.canvas.winfo_rooty()
+        self._anchor_after = self.after(220, self._watch_anchor)
+        pop.deiconify()
+        self._place()
+        try:
+            pop.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        pop.lift()
+
+    def _place(self):
+        if self._popup is None or not self._popup.winfo_exists():
+            return
+        width, height = self._popup_size()
+        x = self.canvas.winfo_rootx() - 1
+        y = self.canvas.winfo_rooty() + self.canvas.winfo_height() + 3
+        if y + height > self.winfo_screenheight() - 10:
+            above = self.canvas.winfo_rooty() - height - 3
+            y = above if above > 10 else max(10, self.winfo_screenheight() - height - 10)
+        self._popup.geometry(f"{width}x{height}+{x}+{y}")
+
+    def _watch_anchor(self):
+        """页面滚动或窗口移动后，面板不再贴着控件，直接收起。"""
+        self._anchor_after = None
+        if not self._is_open():
+            return
+        if (self.canvas.winfo_rootx(), self.canvas.winfo_rooty()) != self._anchor:
+            self.close()
+            return
+        self._anchor_after = self.after(220, self._watch_anchor)
+
+    def _pick(self, value):
+        self.var.set(value or "")
+        self.close()
+        if self.on_change:
+            self.on_change()
+
+    # -- 高亮与键盘
+    def _is_open(self):
+        return self._popup is not None and self._popup.winfo_exists()
+
+    def _set_active(self, index):
+        if not self._is_open() or not self._slots:
+            return
+        self._active = max(0, min(index, len(self._slots) - 1))
+        for idx, (hl, label) in enumerate(self._slots):
+            on = idx == self._active
+            self._popup_card.itemconfigure(hl, fill="#EDF1F6" if on else CARD)
+            self._popup_card.itemconfigure(label, fill=NAVY if on else TEXT)
+
+    def _owns_focus(self):
+        """焦点还在本控件或它弹出的面板里，才响应键盘，避免误选到隐藏的面板。"""
+        try:
+            widget = self.focus_get()
+        except (tk.TclError, KeyError):
+            return False
+        while widget is not None:
+            if widget is self.canvas or widget is self.text or widget is self._popup:
+                return True
+            if widget is self.winfo_toplevel():
+                return False
+            widget = getattr(widget, "master", None)
+        return False
+
+    def _on_focus_out(self, _event=None):
+        self._set_focus(False)
+        if self._is_open() and self._focus_after is None:
+            self._focus_after = self.after_idle(self._close_if_focus_left)
+
+    def _close_if_focus_left(self):
+        self._focus_after = None
+        if not self._is_open():
+            return
+        try:
+            widget = self.focus_get()
+        except (tk.TclError, KeyError):
+            return
+        if widget is None:
+            # 整个窗口失焦由根窗口的 FocusOut 统一处理，这里不再插手
+            return
+        if not self._owns_focus():
+            self.close()
+
+    def _key_arrow(self, step):
+        if not self._is_open() or not self._owns_focus():
+            return None
+        total = len(self._rows())
+        if total:
+            self._set_active((self._active + step) % total)
+        return "break"
+
+    def _key_enter(self):
+        if not self._is_open() or not self._owns_focus():
+            return None
+        rows = self._rows()
+        if 0 <= self._active < len(rows):
+            self._pick(rows[self._active][1])
+        return "break"
+
+    def _key_toggle(self, _event):
+        self.open()
+        return "break"
+
+    def _key_confirm(self, _event):
+        if self._is_open():
+            return self._key_enter()
+        self.open()
+        return "break"
+
+    def _key_escape(self):
+        if not self._is_open():
+            return None
+        self.close()
+        return "break"
+
+    def close(self):
+        RoundCombo._open.discard(self)
+        if self._anchor_after is not None:
+            self.after_cancel(self._anchor_after)
+            self._anchor_after = None
+        if self._focus_after is not None:
+            self.after_cancel(self._focus_after)
+            self._focus_after = None
+        popup, self._popup = self._popup, None
+        if popup is not None and popup.winfo_exists():
+            popup.destroy()
+        self._refresh_border()
+
+    def destroy(self):
+        self.close()
+        self.var.trace_remove("write", self._text_trace)
+        super().destroy()
+
+    @classmethod
+    def close_all(cls):
+        for inst in list(cls._open):
+            try:
+                inst.close()
+            except tk.TclError:
+                cls._open.discard(inst)
+
+    def _outside_click(self, event):
+        if self._popup is None or not self._popup.winfo_exists():
+            return
+        if ChargeField._within(event.widget, self._popup) or ChargeField._within(event.widget, self):
+            return
+        self.close()
+
+    # -- 取值 / 赋值
+    def get(self) -> str:
+        return str(self.var.get() or "").strip()
+
+    def set(self, value):
+        self.var.set(value if value else "")
 
 
 # ---------------------------------------------------------------- 颜色与悬停
@@ -837,6 +1155,14 @@ class CalendarPopup(tk.Toplevel):
         self._build()
         self.bind("<Escape>", lambda _e: self._close())
         self.bind("<Button-1>", self._outside_click, add="+")
+        # 键盘：←→ 改日期，↑↓ 改一周，PageUp/PageDown 换月，Home 回今天，回车选中
+        for seq, step in (("<Left>", -1), ("<Right>", 1), ("<Up>", -7), ("<Down>", 7)):
+            self.bind(seq, lambda _e, s=step: self._move_days(s))
+        self.bind("<Prior>", lambda _e: self._shift(-1))
+        self.bind("<Next>", lambda _e: self._shift(1))
+        self.bind("<Home>", lambda _e: self._pick_today())
+        self.bind("<Return>", lambda _e: self._pick_selected())
+        self.bind("<KP_Enter>", lambda _e: self._pick_selected())
         self.after(10, self._place)
         try:
             self.grab_set()
@@ -922,7 +1248,12 @@ class CalendarPopup(tk.Toplevel):
             year, month = year - 1, 12
         elif month > 12:
             year, month = year + 1, 1
+        if not date.min.year <= year <= date.max.year:
+            return
         self.view = date(year, month, 1)
+        # 选中日跟着翻页走，日号超出当月天数时夹到月末，避免回车提交上一个月的日期
+        day = min(self.selected.day, calendar_mod.monthrange(year, month)[1])
+        self.selected = date(year, month, day)
         self._refresh()
 
     def _pick(self, row, col):
@@ -930,6 +1261,23 @@ class CalendarPopup(tk.Toplevel):
         if getattr(cell, "day", None):
             self.on_pick(date(self.view.year, self.view.month, cell.day))
         self._close()
+
+    def _move_days(self, delta):
+        try:
+            target = self.selected + timedelta(days=delta)
+        except OverflowError:
+            return "break"
+        self.selected = target
+        if (target.year, target.month) != (self.view.year, self.view.month):
+            self.view = date(target.year, target.month, 1)
+        self._refresh()
+        return "break"
+
+    def _pick_selected(self):
+        if self.selected:
+            self.on_pick(self.selected)
+        self._close()
+        return "break"
 
     def _place(self):
         self.update_idletasks()
@@ -944,7 +1292,10 @@ class CalendarPopup(tk.Toplevel):
             above = self.master.winfo_rooty() - h - 4
             y = above if above > 8 else max(8, sh - h - 8)
         self.geometry(f"+{x}+{y}")
-        self.focus_set()
+        try:
+            self.focus_force()
+        except tk.TclError:
+            self.focus_set()
 
     def _outside_click(self, event):
         x, y = event.x_root, event.y_root
@@ -1601,18 +1952,25 @@ class SuspectRow(tk.Frame):
         super().__init__(parent, bg=CARD)
         self.on_change = on_change
         self.index_var = tk.StringVar(value=f"#{index}")
-        self.columnconfigure(1, weight=3, uniform="sus")
-        self.columnconfigure(3, weight=4, uniform="sus")
+        self._stacked = False
+        self.columnconfigure(1, weight=3)
+        self.columnconfigure(4, weight=4)
 
-        tk.Label(self, textvariable=self.index_var, font=(FONT_CN, 10, "bold"),
-                 bg=CARD, fg=MUTED, width=3, anchor="w").grid(row=0, column=0, sticky="w", padx=(0, 6))
+        self.index_label = tk.Label(self, textvariable=self.index_var, font=(FONT_CN, 10, "bold"),
+                                    bg=CARD, fg=MUTED, width=3, anchor="w")
+        self.index_label.grid(row=0, column=0, sticky="w", padx=(0, 6))
 
-        self.name = RoundInput(self, hint="姓名 Name", on_change=on_change, width=140)
+        self.name = RoundInput(self, hint="姓名 Name", on_change=on_change, width=82)
         self.name.grid(row=0, column=1, sticky="ew", padx=(0, 8))
 
+        self.sex_var = tk.StringVar(value="")
+        self.sex = RoundCombo(self, rx.SEX_CHOICES.values(), self.sex_var, on_change=on_change,
+                              width=106, hint="性别", clear_label="清空 clear")
+        self.sex.grid(row=0, column=2, sticky="ew", padx=(0, 8))
+
         dob_box = tk.Frame(self, bg=CARD)
-        dob_box.grid(row=0, column=2, sticky="ew", padx=(0, 8))
-        self.dob = RoundInput(dob_box, hint="MM/DD/YYYY", on_change=on_change, width=122)
+        dob_box.grid(row=0, column=3, sticky="ew", padx=(0, 8))
+        self.dob = RoundInput(dob_box, hint="MM/DD/YYYY", on_change=on_change, width=128)
         self.dob.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.cal_btn = tk.Button(
             dob_box, image=get_calendar_icon(), bg=CARD, bd=0, relief=tk.FLAT,
@@ -1622,16 +1980,39 @@ class SuspectRow(tk.Frame):
         self.cal_btn.pack(side=tk.LEFT, padx=(4, 0))
         self.dob.widget.bind("<FocusOut>", self._dob_changed, add="+")
 
-        self.charges = ChargeField(self, on_change=on_change, width=300)
-        self.charges.grid(row=0, column=3, sticky="ew", padx=(0, 8))
+        self.charges = ChargeField(self, on_change=on_change, width=160)
+        self.charges.grid(row=0, column=4, sticky="ew", padx=(0, 8))
 
         self.remove_btn = tk.Button(
             self, text="×", font=(FONT_CN, 11), bg=CARD, fg=MUTED, bd=0, relief=tk.FLAT,
             activebackground="#FBEEEE", activeforeground="#B4543C", cursor="hand2",
             padx=6, command=lambda: on_remove(self),
         )
-        self.remove_btn.grid(row=0, column=4, sticky="e")
+        self.remove_btn.grid(row=0, column=5, sticky="e")
         bind_hover_reveal(self, self.remove_btn)
+        self.bind("<Configure>", self._reflow)
+
+    def _reflow(self, event):
+        dob_box = self.dob.master
+        fields = (self.index_label, self.name, self.sex, dob_box, self.charges, self.remove_btn)
+        wide_width = sum(field.winfo_reqwidth() for field in fields) + 6 + 4 * 8
+        stacked = event.width < wide_width
+        if stacked == self._stacked:
+            return
+        self._stacked = stacked
+        self.columnconfigure(1, weight=0 if stacked else 3)
+        self.columnconfigure(2, weight=1 if stacked else 0)
+        self.columnconfigure(4, weight=0 if stacked else 4)
+        if stacked:
+            self.name.grid_configure(columnspan=2)
+            self.sex.grid_configure(column=3, columnspan=2)
+            dob_box.grid_configure(row=1, column=1, pady=(6, 0))
+            self.charges.grid_configure(row=1, column=2, columnspan=3, pady=(6, 0))
+        else:
+            self.name.grid_configure(columnspan=1)
+            self.sex.grid_configure(column=2, columnspan=1)
+            dob_box.grid_configure(row=0, column=3, pady=0)
+            self.charges.grid_configure(row=0, column=4, columnspan=1, pady=0)
 
     def open_calendar(self):
         current = parse_date(self.dob.get()) or date.today()
@@ -1652,22 +2033,25 @@ class SuspectRow(tk.Frame):
 
     def data(self):
         name = self.name.get()
+        sex = self.sex_var.get().strip()
         dob = self.dob.get()
         charges = self.charges.get()
         parsed = parse_date(dob)
         if parsed:
             dob = parsed.strftime("%m/%d/%Y")
-        if name or dob or charges:
+        if name or sex or dob or charges:
             return {
                 "name": name,
+                "sex": sex,
                 "dob": dob,
                 "charges": charges,
                 "charges_list": self.charges.payload(),
             }
         return None
 
-    def fill(self, name="", dob="", charges=""):
+    def fill(self, name="", dob="", charges="", sex=""):
         self.name.set(name)
+        self.sex_var.set(rx.SEX_CHOICES.get(rx.sex_key(sex), ""))
         self.dob.set(dob)
         self.charges.set(charges)
 
@@ -1730,7 +2114,8 @@ class SuspectsEditor(tk.Frame):
         for idx, item in enumerate(items or [], 1):
             row = SuspectRow(self.container, idx, self.on_change, self.remove_row)
             row.pack(fill=tk.X, pady=(0, 10))
-            row.fill(item.get("name", ""), item.get("dob", ""), item.get("charges", ""))
+            row.fill(item.get("name", ""), item.get("dob", ""), item.get("charges", ""),
+                     item.get("sex", ""))
             self.rows.append(row)
         if not self.rows:
             self.add_row(focus=False)
@@ -1745,37 +2130,45 @@ class SuspectsEditor(tk.Frame):
 # ---------------------------------------------------------------- 人员编辑
 
 class PersonRow(tk.Frame):
-    """一名涉案警员：姓名 + 警号。"""
+    """一名涉案警员：姓名 + 性别 + 警号。"""
 
     def __init__(self, parent, on_change, on_remove):
         super().__init__(parent, bg=CARD)
         self.on_change = on_change
         self.columnconfigure(0, weight=1, uniform="per")
-        self.columnconfigure(1, weight=0, minsize=150)
+        self.columnconfigure(1, weight=0, minsize=106)
+        self.columnconfigure(2, weight=0, minsize=150)
 
-        self.name = RoundInput(self, hint="姓名 Name", on_change=on_change, width=180)
+        self.name = RoundInput(self, hint="姓名 Name", on_change=on_change, width=150)
         self.name.grid(row=0, column=0, sticky="ew", padx=(0, 8))
 
+        self.sex_var = tk.StringVar(value="")
+        self.sex = RoundCombo(self, rx.SEX_CHOICES.values(), self.sex_var, on_change=on_change,
+                              width=106, hint="性别", clear_label="清空 clear")
+        self.sex.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+
         self.serial = RoundInput(self, hint="警员编号 Serial#", on_change=on_change, width=140)
-        self.serial.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+        self.serial.grid(row=0, column=2, sticky="ew", padx=(0, 8))
 
         self.remove_btn = tk.Button(
             self, text="×", font=(FONT_CN, 11), bg=CARD, fg=MUTED, bd=0, relief=tk.FLAT,
             activebackground="#FBEEEE", activeforeground="#B4543C", cursor="hand2",
             padx=6, command=lambda: on_remove(self),
         )
-        self.remove_btn.grid(row=0, column=2, sticky="e")
+        self.remove_btn.grid(row=0, column=3, sticky="e")
         bind_hover_reveal(self, self.remove_btn)
 
     def data(self):
         name = self.name.get()
+        sex = self.sex_var.get().strip()
         serial = self.serial.get()
-        if name or serial:
-            return {"name": name, "serial": serial}
+        if name or sex or serial:
+            return {"name": name, "sex": sex, "serial": serial}
         return None
 
-    def fill(self, name="", serial=""):
+    def fill(self, name="", serial="", sex=""):
         self.name.set(name)
+        self.sex_var.set(rx.SEX_CHOICES.get(rx.sex_key(sex), ""))
         self.serial.set(serial)
 
 
@@ -1832,7 +2225,7 @@ class PersonEditor(tk.Frame):
         for item in items or []:
             row = PersonRow(self.container, self.on_change, self.remove_row)
             row.pack(fill=tk.X, pady=(0, 10))
-            row.fill(item.get("name", ""), item.get("serial", ""))
+            row.fill(item.get("name", ""), item.get("serial", ""), item.get("sex", ""))
             self.rows.append(row)
         if not self.rows:
             self.add_row(focus=False)
@@ -1847,39 +2240,47 @@ PARTY_ROLES = ["目击者 Witness", "报案人 Reporting Party", "受害人 Vict
 
 
 class PartyRow(tk.Frame):
-    """当事人：身份（目击者 / 报案人 / 受害人）+ 姓名。"""
+    """当事人：身份（目击者 / 报案人 / 受害人）+ 姓名 + 性别。"""
 
     def __init__(self, parent, on_change, on_remove):
         super().__init__(parent, bg=CARD)
         self.on_change = on_change
-        self.columnconfigure(0, weight=0, minsize=200)
+        self.columnconfigure(0, weight=0, minsize=196)
         self.columnconfigure(1, weight=1, uniform="par")
+        self.columnconfigure(2, weight=0, minsize=106)
 
         self.role_var = tk.StringVar(value=PARTY_ROLES[0])
-        self.role = RoundCombo(self, PARTY_ROLES, self.role_var, on_change=on_change)
+        self.role = RoundCombo(self, PARTY_ROLES, self.role_var, on_change=on_change, width=190)
         self.role.grid(row=0, column=0, sticky="ew", padx=(0, 8))
 
-        self.name = RoundInput(self, hint="姓名 Name", on_change=on_change, width=220)
+        self.name = RoundInput(self, hint="姓名 Name", on_change=on_change, width=130)
         self.name.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+
+        self.sex_var = tk.StringVar(value="")
+        self.sex = RoundCombo(self, rx.SEX_CHOICES.values(), self.sex_var, on_change=on_change,
+                              width=106, hint="性别", clear_label="清空 clear")
+        self.sex.grid(row=0, column=2, sticky="ew", padx=(0, 8))
 
         self.remove_btn = tk.Button(
             self, text="×", font=(FONT_CN, 11), bg=CARD, fg=MUTED, bd=0, relief=tk.FLAT,
             activebackground="#FBEEEE", activeforeground="#B4543C", cursor="hand2",
             padx=6, command=lambda: on_remove(self),
         )
-        self.remove_btn.grid(row=0, column=2, sticky="e")
+        self.remove_btn.grid(row=0, column=3, sticky="e")
         bind_hover_reveal(self, self.remove_btn)
 
     def data(self):
         name = self.name.get()
+        sex = self.sex_var.get().strip()
         if name:
-            return {"role": self.role_var.get(), "name": name}
+            return {"role": self.role_var.get(), "name": name, "sex": sex}
         return None
 
-    def fill(self, role="", name=""):
+    def fill(self, role="", name="", sex=""):
         if role in PARTY_ROLES:
             self.role_var.set(role)
         self.name.set(name)
+        self.sex_var.set(rx.SEX_CHOICES.get(rx.sex_key(sex), ""))
 
 
 class PartyEditor(tk.Frame):
@@ -1935,7 +2336,7 @@ class PartyEditor(tk.Frame):
         for item in items or []:
             row = PartyRow(self.container, self.on_change, self.remove_row)
             row.pack(fill=tk.X, pady=(0, 10))
-            row.fill(item.get("role", ""), item.get("name", ""))
+            row.fill(item.get("role", ""), item.get("name", ""), item.get("sex", ""))
             self.rows.append(row)
         if not self.rows:
             self.add_row(focus=False)
@@ -2270,35 +2671,6 @@ class ReportApp:
             bordercolor=[("focus", "!disabled", NAVY)],
         )
         style.configure(
-            "Rounded.TCombobox",
-            fieldbackground=CARD, background=CARD, foreground=TEXT,
-            arrowcolor=NAVY, bordercolor=CARD, lightcolor=CARD, darkcolor=CARD,
-            padding=2, relief="flat",
-        )
-        style.map(
-            "Rounded.TCombobox",
-            fieldbackground=[("readonly", CARD)],
-            background=[("readonly", CARD)],
-            selectbackground=[("readonly", CARD)],
-            selectforeground=[("readonly", TEXT)],
-            bordercolor=[("focus", CARD)],
-        )
-        style.layout(
-            "Rounded.TCombobox",
-            [
-                ("Combobox.field", {
-                    "sticky": "nswe",
-                    "children": [
-                        ("Combobox.padding", {
-                            "expand": "1",
-                            "sticky": "nswe",
-                            "children": [("Combobox.textarea", {"sticky": "nswe"})],
-                        }),
-                    ],
-                }),
-            ],
-        )
-        style.configure(
             "LSPD.Vertical.TScrollbar",
             background="#C8D2DD", troughcolor=PREVIEW_BG, bordercolor=PREVIEW_BG,
             arrowcolor=MUTED, width=10,
@@ -2396,7 +2768,20 @@ class ReportApp:
         self._bind_wheel(self.form)
         self.root.bind("<Button-1>", self._form_click, add="+")
         self.root.bind("<MouseWheel>", self._wheel_anywhere, add="+")
+        self.root.bind("<FocusOut>", self._on_root_focus_out, add="+")
         self.root.after(120, self._start_focus)
+
+    def _on_root_focus_out(self, event):
+        """整个窗口失焦（切到别的程序）时把展开的下拉收起；焦点在控件间移动不算。"""
+        if event.widget is not self.root:
+            return
+        try:
+            still = self.root.focus_get()
+        except (tk.TclError, KeyError):
+            still = None
+        if still is not None:
+            return
+        RoundCombo.close_all()
 
     def _split_start(self, event):
         self._drag_origin = event.x_root - self.left.winfo_width()
@@ -2420,14 +2805,19 @@ class ReportApp:
             row.charges._outside_click(event)
         if isinstance(clicked, (tk.Entry, tk.Text, ttk.Entry)):
             return
-        if isinstance(clicked.master, (RoundInput, RoundCombo, SearchCombo, ChargeField)):
-            return
+        # 沿祖先链判断：下拉框里的文字 Label 挂在 Canvas 上，只看 master 会漏
+        widget = clicked
+        while widget is not None:
+            if isinstance(widget, (RoundInput, RoundCombo, SearchCombo, ChargeField)):
+                return
+            widget = getattr(widget, "master", None)
         self.root.focus_set()
 
     def _on_wheel(self, event):
         # 窗口未激活时不响应滚轮，避免鼠标悬停时被其它窗口的滚动带走
         if self.root.focus_displayof() is None:
             return "break"
+        RoundCombo.close_all()      # 展开的下拉不该跟着页面浮在原处
         self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
         return "break"
 
@@ -2435,9 +2825,10 @@ class ReportApp:
         """点在哪一侧的空白处，滚轮就滚那一侧。"""
         if self.root.focus_displayof() is None:
             return
-        # 多行文本自己滚，不抢
+        # 多行文本的滚轮已由 RoundInput 转发。
         if isinstance(event.widget, tk.Text):
             return
+        RoundCombo.close_all()
         try:
             edge = self.splitter.winfo_rootx() + self.splitter.winfo_width() // 2
         except (AttributeError, tk.TclError):
@@ -2710,8 +3101,19 @@ class ReportApp:
 
         officers = self.officers.data() if hasattr(self, "officers") else []
         data["officers"] = officers
-        data["officer_name"] = "；".join(o["name"] for o in officers if o.get("name"))
-        data["officer_serial"] = "；".join(o["serial"] for o in officers if o.get("serial"))
+
+        officer_names, officer_serials = [], []
+        for officer in officers:
+            name, serial = officer["name"], officer["serial"]
+            if not name and not serial:
+                continue
+            name = name or rx.EMPTY
+            sex = rx.sex_short(officer["sex"])
+            officer_names.append(f"{name}（{sex}）" if sex else name)
+            officer_serials.append(serial or rx.EMPTY)
+        data["officer_name"] = "；".join(officer_names)
+        data["officer_serial"] = "；".join(officer_serials)
+        data["officer_signer"] = next((officer["name"] for officer in officers if officer["name"]), "")
 
         parties = self.parties.data() if hasattr(self, "parties") else []
         data["parties"] = parties
@@ -2719,10 +3121,12 @@ class ReportApp:
         for party in parties:
             role = party.get("role", "")
             role_zh = role.split(" ")[0] if role else ""
+            sex = rx.sex_short(party.get("sex"))
             if role_zh == "目击者":
-                wits.append(party["name"])
+                wits.append(f"{party['name']}（{sex}）" if sex else party["name"])
             else:
-                vics.append(f"{party['name']}（{role_zh}）" if role_zh else party["name"])
+                tags = "·".join(x for x in (role_zh, sex) if x)
+                vics.append(f"{party['name']}（{tags}）" if tags else party["name"])
         data["victim"] = "；".join(vics)
         data["witness"] = "；".join(wits)
         data["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -2770,22 +3174,22 @@ class ReportApp:
             if key in self.fields:
                 self.fields[key].set(value)
         self.officers.fill([
-            {"name": "M. Alvarez", "serial": "41267"},
-            {"name": "D. Reyes", "serial": "41822"},
+            {"name": "M. Alvarez", "serial": "41267", "sex": "男 male"},
+            {"name": "D. Reyes", "serial": "41822", "sex": "女 female"},
         ])
         self.parties.fill([
-            {"role": "报案人 Reporting Party", "name": "J. Coleman (resident)"},
-            {"role": "受害人 Victim", "name": "J. Coleman (resident)"},
-            {"role": "目击者 Witness", "name": "L. Park"},
+            {"role": "报案人 Reporting Party", "name": "J. Coleman (resident)", "sex": "女 female"},
+            {"role": "受害人 Victim", "name": "J. Coleman (resident)", "sex": "女 female"},
+            {"role": "目击者 Witness", "name": "L. Park", "sex": "男 male"},
         ])
         self.dept_var.set(rx.DEPARTMENTS[2])
         now = datetime.now()
         self.incident.set(date(2026, 12, 10), "22:40")
         self.report_dt.set(date.today(), now.strftime("%H:%M"))
         self.suspects.fill([
-            {"name": "Marcus Reed", "dob": "03/14/1998",
+            {"name": "Marcus Reed", "sex": "男 male", "dob": "03/14/1998",
              "charges": "入室盗窃罪 · 刑法典 (2)04；拒捕罪 · 刑法典 (4)09"},
-            {"name": "Unknown male, 20s", "dob": "",
+            {"name": "Unknown male, 20s", "sex": "男 male", "dob": "",
              "charges": "收受赃物罪 · 刑法典 (2)11"},
         ])
         self.status_var.set("已填入示例数据，右侧可实时查看版式效果。")
