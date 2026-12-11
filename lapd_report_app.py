@@ -369,16 +369,20 @@ class RoundInput(tk.Frame):
 class RoundCombo(tk.Frame):
     """把 ttk.Combobox 放进圆角容器，视觉上与其它输入框一致。"""
 
-    def __init__(self, parent, values, variable, on_change=None, bg=CARD, width=180):
+    def __init__(self, parent, values, variable, on_change=None, bg=CARD, width=180, hint=""):
         super().__init__(parent, bg=bg)
         self._photo = None
         self.border_color = BORDER
+        self.hint = hint
+        self.on_change = on_change
+        self.var = variable
+        self._text = tk.StringVar()
         self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0, height=38, width=width)
         self.canvas.pack(fill=tk.BOTH, expand=True)
         self.background = self.canvas.create_image(0, 0, anchor="nw")
 
         self.combo = ttk.Combobox(
-            self.canvas, textvariable=variable, values=values, state="readonly",
+            self.canvas, textvariable=self._text, values=values, state="readonly",
             font=(FONT_CN, 10), style="Rounded.TCombobox",
         )
         self.window = self.canvas.create_window(14, 19, window=self.combo, anchor="w", width=80)
@@ -386,10 +390,34 @@ class RoundCombo(tk.Frame):
                                              font=(FONT_EN, 9, "bold"))
         self.canvas.tag_bind(self.arrow, "<Button-1>", lambda _e: self._popup())
 
-        self.combo.bind("<<ComboboxSelected>>", lambda _e: on_change() if on_change else None)
+        self.combo.bind("<<ComboboxSelected>>", self._picked)
         self.combo.bind("<FocusIn>", lambda _e: self._set_border(NAVY))
         self.combo.bind("<FocusOut>", lambda _e: self._set_border(BORDER))
         self.canvas.bind("<Configure>", lambda _e: self._layout())
+        self.var.trace_add("write", lambda *_: self._sync(hint=hint))
+        self._sync(hint=hint)
+
+    def _sync(self, hint=None):
+        """把外部变量的值同步到下拉框；空值时铺浅色占位提示。"""
+        hint = self.hint if hint is None else hint
+        value = str(self.var.get() or "").strip()
+        if value:
+            if self._text.get() != value:
+                self._text.set(value)
+            self.combo.configure(style="Rounded.TCombobox")
+        else:
+            self._text.set(hint if hint else "")
+            self.combo.configure(style="HintRounded.TCombobox" if hint else "Rounded.TCombobox")
+
+    def _picked(self, _event=None):
+        value = self._text.get()
+        if self.hint and value == self.hint:
+            value = ""
+        if value != self.var.get():
+            self.var.set(value)
+        self._sync()
+        if self.on_change:
+            self.on_change()
 
     def _popup(self):
         try:
@@ -1485,16 +1513,16 @@ class SuspectRow(tk.Frame):
         tk.Label(self, textvariable=self.index_var, font=(FONT_CN, 10, "bold"),
                  bg=CARD, fg=MUTED, width=3, anchor="w").grid(row=0, column=0, sticky="w", padx=(0, 6))
 
-        self.name = RoundInput(self, hint="姓名 Name", on_change=on_change, width=90)
+        self.name = RoundInput(self, hint="姓名 Name", on_change=on_change, width=82)
         self.name.grid(row=0, column=1, sticky="ew", padx=(0, 8))
 
         self.sex_var = tk.StringVar(value="")
-        self.sex = RoundCombo(self, rx.SEX_OPTIONS, self.sex_var, on_change=on_change, width=106)
+        self.sex = RoundCombo(self, rx.SEX_OPTIONS, self.sex_var, on_change=on_change, width=106, hint="性别")
         self.sex.grid(row=0, column=2, sticky="ew", padx=(0, 8))
 
         dob_box = tk.Frame(self, bg=CARD)
         dob_box.grid(row=0, column=3, sticky="ew", padx=(0, 8))
-        self.dob = RoundInput(dob_box, hint="MM/DD/YYYY", on_change=on_change, width=120)
+        self.dob = RoundInput(dob_box, hint="MM/DD/YYYY", on_change=on_change, width=128)
         self.dob.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.cal_btn = tk.Button(
             dob_box, image=get_calendar_icon(), bg=CARD, bd=0, relief=tk.FLAT,
@@ -1644,7 +1672,7 @@ class PersonRow(tk.Frame):
         self.name.grid(row=0, column=0, sticky="ew", padx=(0, 8))
 
         self.sex_var = tk.StringVar(value="")
-        self.sex = RoundCombo(self, rx.SEX_OPTIONS, self.sex_var, on_change=on_change, width=106)
+        self.sex = RoundCombo(self, rx.SEX_OPTIONS, self.sex_var, on_change=on_change, width=106, hint="性别")
         self.sex.grid(row=0, column=1, sticky="ew", padx=(0, 8))
 
         self.serial = RoundInput(self, hint="警员编号 Serial#", on_change=on_change, width=140)
@@ -1757,7 +1785,7 @@ class PartyRow(tk.Frame):
         self.name.grid(row=0, column=1, sticky="ew", padx=(0, 8))
 
         self.sex_var = tk.StringVar(value="")
-        self.sex = RoundCombo(self, rx.SEX_OPTIONS, self.sex_var, on_change=on_change, width=106)
+        self.sex = RoundCombo(self, rx.SEX_OPTIONS, self.sex_var, on_change=on_change, width=106, hint="性别")
         self.sex.grid(row=0, column=2, sticky="ew", padx=(0, 8))
 
         self.remove_btn = tk.Button(
@@ -2112,35 +2140,43 @@ class ReportApp:
             style.theme_use("clam")
         except tk.TclError:
             pass
-        style.configure(
-            "Rounded.TCombobox",
-            fieldbackground=CARD, background=CARD, foreground=TEXT,
-            arrowcolor=NAVY, bordercolor=CARD, lightcolor=CARD, darkcolor=CARD,
-            padding=2, relief="flat",
-        )
-        style.map(
-            "Rounded.TCombobox",
-            fieldbackground=[("readonly", CARD)],
-            background=[("readonly", CARD)],
-            selectbackground=[("readonly", CARD)],
-            selectforeground=[("readonly", TEXT)],
-            bordercolor=[("focus", CARD)],
-        )
-        style.layout(
-            "Rounded.TCombobox",
-            [
-                ("Combobox.field", {
-                    "sticky": "nswe",
-                    "children": [
-                        ("Combobox.padding", {
-                            "expand": "1",
-                            "sticky": "nswe",
-                            "children": [("Combobox.textarea", {"sticky": "nswe"})],
-                        }),
-                    ],
-                }),
-            ],
-        )
+
+        def _combo_style(name, fg):
+            style.configure(
+                name,
+                fieldbackground=CARD, background=CARD, foreground=fg,
+                arrowcolor=NAVY, bordercolor=CARD, lightcolor=CARD, darkcolor=CARD,
+                padding=2, relief="flat",
+            )
+            style.map(
+                name,
+                fieldbackground=[("readonly", CARD)],
+                background=[("readonly", CARD)],
+                foreground=[("readonly", fg)],
+                selectbackground=[("readonly", CARD)],
+                selectforeground=[("readonly", fg)],
+                bordercolor=[("focus", CARD)],
+            )
+            style.layout(
+                name,
+                [
+                    ("Combobox.field", {
+                        "sticky": "nswe",
+                        "children": [
+                            ("Combobox.padding", {
+                                "expand": "1",
+                                "sticky": "nswe",
+                                "children": [("Combobox.textarea", {"sticky": "nswe"})],
+                            }),
+                        ],
+                    }),
+                ],
+            )
+
+        _combo_style("Rounded.TCombobox", TEXT)
+        # 未选择时显示浅色的占位提示，和输入框的 hint 一致
+        _combo_style("HintRounded.TCombobox", MUTED)
+
         style.configure(
             "LSPD.Vertical.TScrollbar",
             background="#C8D2DD", troughcolor=PREVIEW_BG, bordercolor=PREVIEW_BG,
