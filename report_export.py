@@ -112,6 +112,20 @@ KICKER = "REPORT GENERATOR"
 EMPTY = "—"
 SUSPECT_TITLE = "SUSPECTS"
 
+# 页面最底层的徽章水印：实时预览、PNG、PDF、DOCX 四处同源。
+# 默认值只在本轮数据没带 "badge_watermark" 时生效；app 里「06 水印」旁的
+# 「添加图片水印」勾选项会写入 data["badge_watermark"]。
+BADGE_WATERMARK = False
+BADGE_ALPHA = 0.20  # 底图水印的不透明度
+
+
+def _badge_on(data: dict) -> bool:
+    """页面底层的徽章水印是否启用，取 data["badge_watermark"]，缺省回落到 BADGE_WATERMARK。"""
+    value = data.get("badge_watermark", BADGE_WATERMARK)
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on", "是", "勾选")
+    return bool(value)
+
 # 英文标题 → 中文，用于中英双语排版
 ZH_LABELS = {
     "DEPARTMENT / COMMAND": "部门 / 指挥单位",
@@ -721,12 +735,14 @@ def export_pdf(path: str, data: dict, logo_path: str = None) -> str:
 
     def on_page(canvas, doc_obj):
         canvas.saveState()
-        # 背景徽章水印：居中、半透明、压在所有内容之下
-        if logo_path and os.path.exists(logo_path):
+        # 背景徽章水印：居中、半透明、压在所有内容之下（data["badge_watermark"] 为假时不画）
+        if _badge_on(data) and logo_path and os.path.exists(logo_path):
+            # 透明度包在独立的图形状态里，避免叠加到后面的文字水印上
+            canvas.saveState()
             try:
                 wm = 150 * mm
-                canvas.setFillAlpha(0.25)
-                canvas.setStrokeAlpha(0.25)
+                canvas.setFillAlpha(BADGE_ALPHA)
+                canvas.setStrokeAlpha(BADGE_ALPHA)
                 canvas.drawImage(
                     logo_path,
                     (page_w - wm) / 2,
@@ -738,6 +754,8 @@ def export_pdf(path: str, data: dict, logo_path: str = None) -> str:
                 )
             except Exception:
                 pass
+            finally:
+                canvas.restoreState()
         # 斜向文字水印：整页平铺
         if tw_layer is not None:
             from reportlab.lib.utils import ImageReader
@@ -1149,7 +1167,7 @@ def _build_page_image(data: dict, logo_path: str = None):
     canvas_h = max(H_MIN, bottom + M)
 
     img = Image.new("RGB", (W, canvas_h), white)
-    wm = _watermark_layer(logo_path, int(W * 0.66))
+    wm = _watermark_layer(logo_path, int(W * 0.66), BADGE_ALPHA) if _badge_on(data) else None
     if wm is not None:
         img.paste(wm, ((W - wm.width) // 2, (canvas_h - wm.height) // 2), wm)
     twm = _text_watermark_layer((W, canvas_h), data.get("watermark"), 0.15)
@@ -1354,7 +1372,8 @@ def export_docx(path: str, data: dict, logo_path: str = None) -> str:
         except Exception:
             pass
 
-    add_watermark()
+    if _badge_on(data):
+        add_watermark(alpha=BADGE_ALPHA)
 
     def add_text_watermark(text):
         """斜向文字水印：整页平铺的透明文字图，anchor 在页面左上角铺满一页。"""
