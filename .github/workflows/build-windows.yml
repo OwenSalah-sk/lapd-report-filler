@@ -44,7 +44,7 @@ jobs:
         run: |
           $archive = pyi-archive_viewer -l "dist/$env:APP_NAME.exe"
           if ($LASTEXITCODE -ne 0) { throw "Could not inspect the packaged EXE." }
-          foreach ($resource in @('lspd-brand.png', 'default_penal_code.json')) {
+          foreach ($resource in @('lspd-brand.png', 'default_penal_code.json', 'opening_animation.png')) {
             $pattern = 'assets[\\/]+' + [regex]::Escape($resource)
             if (-not ($archive | Select-String -Pattern $pattern -Quiet)) {
               throw "Missing packaged resource: $resource"

@@ -28,7 +28,7 @@ from report_export import resource_path
 
 APP_NAME = "洛圣都警察局报告填写器"
 APP_NAME_EN = "LOS SANTOS POLICE DEPARTMENT · REPORT GENERATOR"
-APP_VERSION = "v0.1.2"
+APP_VERSION = "v0.1.3"
 
 NAVY = "#0A2A43"
 NAVY_SOFT = "#17456A"

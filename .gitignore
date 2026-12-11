@@ -9,6 +9,7 @@ dist/
 /assets/penal_code.json
 /assets/*.png
 !/assets/lspd-brand.png
+!/assets/opening_animation.png
 /assets/*.ico
 /示例输出/*
 !/示例输出/空白模板.txt
