@@ -6,6 +6,8 @@
 
 ## 开始使用
 
+Windows x64 用户可从 [Releases](https://github.com/OwenSalah-sk/lapd-report-filler/releases/latest) 下载 `LAPD-Report-Filler-windows-x64.exe`，双击即可启动，无需安装 Python。
+
 在 Windows 安装带 Tcl/Tk 的 Python，然后在项目目录运行：
 
 ```bat
@@ -98,4 +100,7 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed --name "洛圣都
 
 ## 许可
 
-原作者：[OwenSalah-sk](https://github.com/OwenSalah-sk)。源码公开，供非商业使用、二次开发和分享。使用原版或修改版均须注明原作者。禁止商业使用，完整条款见 [LICENSE](LICENSE)。
+- 原作者 [OwenSalah-sk](https://github.com/OwenSalah-sk)
+- 共同作者 [OwenTydon](https://github.com/OwenTydon)
+
+源码公开，供非商业使用、二次开发和分享。使用原版或修改版均须注明原作者。禁止商业使用，完整条款见 [LICENSE](LICENSE)。提交记录见 [Contributors](https://github.com/OwenSalah-sk/lapd-report-filler/graphs/contributors)。
