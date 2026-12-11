@@ -153,12 +153,25 @@ splitter = ui.splitter
 start = splitter.winfo_rootx() + splitter.winfo_width() // 2
 width = ui.left.winfo_width()
 splitter.event_generate("<Button-1>", x=9, y=30, rootx=start, time=1000)
-splitter.event_generate("<B1-Motion>", x=45, y=30, rootx=start + 36)
-splitter.event_generate("<B1-Motion>", x=99, y=30, rootx=start + 90)
-splitter.event_generate("<ButtonRelease-1>", x=99, y=30, rootx=start + 90, time=1200)
+splitter.event_generate("<B1-Motion>", x=-27, y=30, rootx=start - 36)
+splitter.event_generate("<B1-Motion>", x=-81, y=30, rootx=start - 90)
 root.update()
-check("divider drag tracks the full pointer movement", ui.left.winfo_width() == width + 90,
+check("divider drag tracks the full pointer movement", ui.left.winfo_width() == width - 90,
       str(ui.left.winfo_width()))
+splitter.event_generate("<B1-Motion>", x=9, y=30, rootx=start)
+splitter.event_generate("<ButtonRelease-1>", x=9, y=30, rootx=start, time=1200)
+root.update()
+check("divider drags back to the right", ui.left.winfo_width() == width)
+
+start = splitter.winfo_rootx() + splitter.winfo_width() // 2
+splitter.event_generate("<Button-1>", x=9, y=30, rootx=start, time=2000)
+splitter.event_generate("<B1-Motion>", x=1900, y=30, rootx=start + 1900)
+splitter.event_generate("<ButtonRelease-1>", time=2200)
+root.update()
+root.geometry("1220x760")
+root.update()
+check("preview remains wide enough when the window shrinks", ui.preview.winfo_width() >= 420,
+      str(ui.preview.winfo_width()))
 
 # 8. 徽章和四格式导出
 check("default badge loaded in UI and preview", ui.logo_image is not None and os.path.isfile(ui.preview.logo_path))

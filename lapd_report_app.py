@@ -2123,6 +2123,7 @@ class ReportApp:
         splitter.bind("<Button-1>", self._split_start)
         splitter.bind("<B1-Motion>", self._split_drag)
         splitter.bind("<Double-Button-1>", self._split_reset)
+        main.bind("<Configure>", lambda _e: self._size_form(int(left.cget("width"))))
 
         right = tk.Frame(main, bg=PREVIEW_BG)
         right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -2146,9 +2147,10 @@ class ReportApp:
         self._drag_origin = event.x_root - FORM_WIDTH
 
     def _size_form(self, width):
-        available = self.splitter.master.winfo_width() - self.splitter.winfo_width() - 420
+        available = self.splitter.master.winfo_width() - self.splitter.winfo_reqwidth() - 420
         width = max(520, min(width, available))
-        self.left.configure(width=width)
+        if width != int(self.left.cget("width")):
+            self.left.configure(width=width)
 
     def _form_click(self, event):
         clicked = event.widget
