@@ -254,18 +254,19 @@ def _value(data: dict, key: str) -> str:
 
 
 def _first_officer(data: dict) -> str:
-    """签字栏用第一名涉案警员的姓名。"""
-    for officer in data.get("officers") or ():
-        if isinstance(officer, dict):
-            name = str(officer.get("name") or "").strip()
-            if name:
-                return name
-    raw = str(data.get("officer_name", "") or "").strip()
+    """签字栏只取第一名有姓名的警员，移除末尾性别标注。"""
+    raw = str(data.get("officer_name") or "").strip()
+    names = [raw]
     for sep in ("；", ";", "、", "/"):
         if sep in raw:
-            raw = raw.split(sep)[0]
+            names = raw.split(sep)
             break
-    return raw.strip() or EMPTY
+    for label in names:
+        name = re.sub(r"(?:\s*(?:（\s*[男女]\s*）|\(\s*[男女]\s*\)))+$", "",
+                      label.strip()).strip()
+        if name and name != EMPTY:
+            return name
+    return EMPTY
 
 
 def _department(data: dict) -> str:

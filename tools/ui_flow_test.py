@@ -173,7 +173,60 @@ root.update()
 check("preview remains wide enough when the window shrinks", ui.preview.winfo_width() >= 420,
       str(ui.preview.winfo_width()))
 
-# 8. 徽章和四格式导出
+# 8. 窄窗人员表单、弹层滚轮和签字栏
+ui._size_form(520)
+root.update()
+row = ui.suspects.rows[0]
+charges = row.charges
+entry_x, _ = charges.canvas.coords(charges.window)
+entry_width = int(charges.canvas.itemcget(charges.window, "width"))
+check("suspect fields fit at the minimum divider width",
+      row.name.winfo_width() >= row.name.winfo_reqwidth()
+      and int(charges.grid_info()["row"]) == 1
+      and entry_x + entry_width <= charges.canvas.winfo_width())
+
+combo = row.sex
+var = row.sex_var
+ui.canvas.yview_moveto(0.25)
+combo.canvas.focus_force()
+root.update()
+combo.open()
+root.update()
+before = ui.canvas.yview()[0]
+if combo._popup is not None:
+    combo._popup_card.event_generate("<MouseWheel>", delta=-120)
+    root.update()
+check("scrolling over a dropdown closes it and scrolls the form",
+      combo._popup is None and ui.canvas.yview()[0] > before)
+
+text = ui.fields["narrative"].widget
+text.focus_force()
+root.update()
+before = ui.canvas.yview()[0]
+text.event_generate("<MouseWheel>", delta=120)
+root.update()
+check("scrolling over a multiline field scrolls the form", ui.canvas.yview()[0] < before)
+
+ui.clear_form()
+root.update()
+check("rebuilding rows removes the old dropdown trace", not var.trace_info())
+
+ui.officers.rows[0].fill("", "41267", "female")
+ui.officers.add_row(focus=False).fill("M. Alvarez（Field）（男）", "", "male")
+partial = ui.collect()
+check("officer fields retain gender and align with serial numbers",
+      partial["officer_name"] == f"{rx.EMPTY}（女）；M. Alvarez（Field）（男）（男）"
+      and partial["officer_serial"] == f"41267；{rx.EMPTY}")
+check("signature skips unnamed officers and removes gender suffixes",
+      rx._first_officer(partial) == "M. Alvarez（Field）"
+      and rx._first_officer({**partial, "officer_name": "Updated (女)"}) == "Updated")
+
+ui._size_form(app.FORM_WIDTH)
+root.update()
+check("suspect fields return to a single row at the default width",
+      int(ui.suspects.rows[0].charges.grid_info()["row"]) == 0)
+
+# 9. 徽章和四格式导出
 check("default badge loaded in UI and preview", ui.logo_image is not None and os.path.isfile(ui.preview.logo_path))
 ui.fill_sample()
 data = ui.collect()

@@ -226,6 +226,16 @@ class RoundBar(tk.Canvas):
         return "break"
 
 
+def _forward_form_wheel(widget, event):
+    parent = widget.master
+    while parent is not None:
+        if isinstance(parent, tk.Canvas) and parent.cget("yscrollcommand"):
+            parent.event_generate("<MouseWheel>", delta=event.delta)
+            break
+        parent = parent.master
+    return "break"
+
+
 # ---------------------------------------------------------------- 圆角输入框
 
 class RoundInput(tk.Frame):
@@ -270,7 +280,7 @@ class RoundInput(tk.Frame):
         self.widget.bind("<FocusOut>", self._on_focus_out)
         self.widget.bind("<KeyRelease>", lambda _e: self._changed())
         if kind == "text":
-            self.widget.bind("<MouseWheel>", self._wheel)
+            self.widget.bind("<MouseWheel>", lambda event: _forward_form_wheel(self, event))
 
         if hint:
             self._show_hint()
@@ -331,26 +341,6 @@ class RoundInput(tk.Frame):
         if self.hint and not self.get():
             self._show_hint()
         self._changed()
-
-    def _page_canvas(self):
-        """往上找承载表单的滚动画布，多行框里的滚轮交给它，页面才会动。"""
-        parent = self.master
-        while parent is not None:
-            if isinstance(parent, tk.Canvas):
-                try:
-                    if str(parent.cget("yscrollcommand")):
-                        return parent
-                except tk.TclError:
-                    pass
-            parent = getattr(parent, "master", None)
-        return None
-
-    def _wheel(self, event):
-        RoundCombo.close_all()
-        canvas = self._page_canvas()
-        if canvas is not None:
-            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-        return "break"
 
     def _changed(self):
         if self.on_change:
@@ -541,7 +531,7 @@ class RoundCombo(tk.Frame):
         self.canvas.bind("<Button-1>", lambda _e: self.open())
         self.text.bind("<Button-1>", lambda _e: self.open())
         self.canvas.bind("<Configure>", lambda _e: self._layout())
-        self.var.trace_add("write", lambda *_: self._sync_text())
+        self._text_trace = self.var.trace_add("write", lambda *_: self._sync_text())
 
         # 键盘可达：Tab 能落到控件上，Space / 回车 / F4 / Alt+↓ 打开面板
         self.canvas.configure(takefocus=1)
@@ -704,6 +694,7 @@ class RoundCombo(tk.Frame):
             self._slots.append((hl, label))
 
         pop.bind("<Escape>", lambda _e: self.close())
+        pop.bind("<MouseWheel>", lambda event: _forward_form_wheel(self, event))
         self._popup = pop
         self._popup_card = card
         RoundCombo._open.add(self)
@@ -837,6 +828,7 @@ class RoundCombo(tk.Frame):
 
     def destroy(self):
         self.close()
+        self.var.trace_remove("write", self._text_trace)
         super().destroy()
 
     @classmethod
@@ -1960,12 +1952,13 @@ class SuspectRow(tk.Frame):
         super().__init__(parent, bg=CARD)
         self.on_change = on_change
         self.index_var = tk.StringVar(value=f"#{index}")
-        self.columnconfigure(1, weight=3, uniform="sus")
-        self.columnconfigure(2, weight=0, minsize=106)
-        self.columnconfigure(4, weight=4, uniform="sus")
+        self._stacked = False
+        self.columnconfigure(1, weight=3)
+        self.columnconfigure(4, weight=4)
 
-        tk.Label(self, textvariable=self.index_var, font=(FONT_CN, 10, "bold"),
-                 bg=CARD, fg=MUTED, width=3, anchor="w").grid(row=0, column=0, sticky="w", padx=(0, 6))
+        self.index_label = tk.Label(self, textvariable=self.index_var, font=(FONT_CN, 10, "bold"),
+                                    bg=CARD, fg=MUTED, width=3, anchor="w")
+        self.index_label.grid(row=0, column=0, sticky="w", padx=(0, 6))
 
         self.name = RoundInput(self, hint="姓名 Name", on_change=on_change, width=82)
         self.name.grid(row=0, column=1, sticky="ew", padx=(0, 8))
@@ -1997,6 +1990,29 @@ class SuspectRow(tk.Frame):
         )
         self.remove_btn.grid(row=0, column=5, sticky="e")
         bind_hover_reveal(self, self.remove_btn)
+        self.bind("<Configure>", self._reflow)
+
+    def _reflow(self, event):
+        dob_box = self.dob.master
+        fields = (self.index_label, self.name, self.sex, dob_box, self.charges, self.remove_btn)
+        wide_width = sum(field.winfo_reqwidth() for field in fields) + 6 + 4 * 8
+        stacked = event.width < wide_width
+        if stacked == self._stacked:
+            return
+        self._stacked = stacked
+        self.columnconfigure(1, weight=0 if stacked else 3)
+        self.columnconfigure(2, weight=1 if stacked else 0)
+        self.columnconfigure(4, weight=0 if stacked else 4)
+        if stacked:
+            self.name.grid_configure(columnspan=2)
+            self.sex.grid_configure(column=3, columnspan=2)
+            dob_box.grid_configure(row=1, column=1, pady=(6, 0))
+            self.charges.grid_configure(row=1, column=2, columnspan=3, pady=(6, 0))
+        else:
+            self.name.grid_configure(columnspan=1)
+            self.sex.grid_configure(column=2, columnspan=1)
+            dob_box.grid_configure(row=0, column=3, pady=0)
+            self.charges.grid_configure(row=0, column=4, columnspan=1, pady=0)
 
     def open_calendar(self):
         current = parse_date(self.dob.get()) or date.today()
@@ -3071,13 +3087,17 @@ class ReportApp:
         officers = self.officers.data() if hasattr(self, "officers") else []
         data["officers"] = officers
 
-        def _officer_text(item):
-            sex = rx.sex_short(item.get("sex"))
-            name = item.get("name") or ""
-            return f"{name}（{sex}）" if name and sex else name
-
-        data["officer_name"] = "；".join(_officer_text(o) for o in officers if o.get("name"))
-        data["officer_serial"] = "；".join(o["serial"] for o in officers if o.get("serial"))
+        officer_names, officer_serials = [], []
+        for officer in officers:
+            name, serial = officer["name"], officer["serial"]
+            if not name and not serial:
+                continue
+            name = name or rx.EMPTY
+            sex = rx.sex_short(officer["sex"])
+            officer_names.append(f"{name}（{sex}）" if sex else name)
+            officer_serials.append(serial or rx.EMPTY)
+        data["officer_name"] = "；".join(officer_names)
+        data["officer_serial"] = "；".join(officer_serials)
 
         parties = self.parties.data() if hasattr(self, "parties") else []
         data["parties"] = parties
