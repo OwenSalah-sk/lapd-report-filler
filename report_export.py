@@ -254,19 +254,15 @@ def _value(data: dict, key: str) -> str:
 
 
 def _first_officer(data: dict) -> str:
-    """签字栏只取第一名有姓名的警员，移除末尾性别标注。"""
+    """表单提供签字栏姓名，旧版数据沿用警员姓名栏。"""
+    if "officer_signer" in data:
+        return str(data["officer_signer"] or "").strip() or EMPTY
     raw = str(data.get("officer_name") or "").strip()
-    names = [raw]
     for sep in ("；", ";", "、", "/"):
         if sep in raw:
-            names = raw.split(sep)
+            raw = raw.split(sep, 1)[0]
             break
-    for label in names:
-        name = re.sub(r"(?:\s*(?:（\s*[男女]\s*）|\(\s*[男女]\s*\)))+$", "",
-                      label.strip()).strip()
-        if name and name != EMPTY:
-            return name
-    return EMPTY
+    return raw.strip() or EMPTY
 
 
 def _department(data: dict) -> str:

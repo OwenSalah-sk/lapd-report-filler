@@ -3113,6 +3113,7 @@ class ReportApp:
             officer_serials.append(serial or rx.EMPTY)
         data["officer_name"] = "；".join(officer_names)
         data["officer_serial"] = "；".join(officer_serials)
+        data["officer_signer"] = next((officer["name"] for officer in officers if officer["name"]), "")
 
         parties = self.parties.data() if hasattr(self, "parties") else []
         data["parties"] = parties

@@ -217,9 +217,12 @@ partial = ui.collect()
 check("officer fields retain gender and align with serial numbers",
       partial["officer_name"] == f"{rx.EMPTY}（女）；M. Alvarez（Field）（男）（男）"
       and partial["officer_serial"] == f"41267；{rx.EMPTY}")
-check("signature skips unnamed officers and removes gender suffixes",
-      rx._first_officer(partial) == "M. Alvarez（Field）"
-      and rx._first_officer({**partial, "officer_name": "Updated (女)"}) == "Updated")
+check("signature preserves the original name of the first named officer",
+      rx._first_officer(partial) == "M. Alvarez（Field）（男）"
+      and rx._first_officer({"officer_name": "Legacy（女）；Second"}) == "Legacy（女）")
+ui.officers.rows[1].fill("（男）", "", "")
+check("signature also preserves a name entered without choosing a gender",
+      rx._first_officer(ui.collect()) == "（男）")
 
 ui._size_form(app.FORM_WIDTH)
 root.update()
