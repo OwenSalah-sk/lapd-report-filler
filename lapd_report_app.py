@@ -365,6 +365,109 @@ class RoundInput(tk.Frame):
         self.widget.focus_set()
 
 
+# ---------------------------------------------------------------- 圆角勾选框
+
+class CheckField(tk.Frame):
+    """自绘勾选框：与输入框同一套圆角描边，左侧方框 + 右侧两行说明，整块可点。"""
+
+    BOX = 18
+
+    def __init__(self, parent, text="", sub="", variable=None, on_change=None,
+                 bg=CARD, width=150, height=38):
+        super().__init__(parent, bg=bg)
+        self.text = text
+        self.sub = sub
+        self.var = variable if variable is not None else tk.BooleanVar(value=False)
+        self.on_change = on_change
+        self.border_color = BORDER
+        self.hover = False
+        self._bg_photo = None
+        self._box_photo = None
+        self._last_key = None
+        self._tick = None
+
+        self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0,
+                                height=height, width=width, cursor="hand2")
+        self.canvas.pack(fill=tk.BOTH, expand=True)
+        self.bg_image = self.canvas.create_image(0, 0, anchor="nw")
+        self.box_image = self.canvas.create_image(14, 0, anchor="nw")
+        self.label = self.canvas.create_text(46, 0, anchor="w", text=text,
+                                             font=(FONT_CN, 11), fill=INK)
+        self.sub_label = None
+        if sub:
+            self.sub_label = self.canvas.create_text(46, 0, anchor="w", text=sub,
+                                                     font=(FONT_CN, 9), fill=MUTED)
+
+        self.canvas.bind("<Configure>", lambda _e: self._layout(force=True))
+        self.canvas.bind("<Button-1>", self._toggle)
+        self.canvas.bind("<Enter>", lambda _e: self._set_hover(True))
+        self.canvas.bind("<Leave>", lambda _e: self._set_hover(False))
+        self.var.trace_add("write", lambda *_: self._layout(force=True))
+
+    # -- 绘制
+    def _layout(self, force=False):
+        w = self.canvas.winfo_width()
+        h = self.canvas.winfo_height()
+        if w < 8 or h < 8:
+            return
+        checked = bool(self.var.get())
+        active = checked or self.hover
+        key = (w, h, active, checked)
+        if not force and key == self._last_key:
+            return
+        self._last_key = key
+
+        self.border_color = NAVY if checked else (NAVY_SOFT if self.hover else BORDER)
+        self._bg_photo = rounded_photo(w, h, RADIUS, self.border_color)
+        self.canvas.itemconfigure(self.bg_image, image=self._bg_photo)
+
+        box = self.BOX
+        self._box_photo = rounded_photo(
+            box, box, 5,
+            NAVY if checked else ("#B9C6D4" if self.hover else BORDER),
+            NAVY if checked else CARD, thickness=2)
+        self.canvas.itemconfigure(self.box_image, image=self._box_photo)
+        bx, by = 14, (h - box) // 2
+        self.canvas.coords(self.box_image, bx, by)
+
+        if self._tick is not None:
+            self.canvas.delete(self._tick)
+            self._tick = None
+        if checked:
+            self._tick = self.canvas.create_line(
+                bx + 4, by + 8, bx + 7, by + 11.5, bx + 12, by + 4.5,
+                fill="#FFFFFF", width=2, capstyle="round", joinstyle="round")
+
+        if self.sub_label is not None:
+            self.canvas.coords(self.label, 46, h // 2)
+            box_left, _t, box_right, _b = self.canvas.bbox(self.label)
+            self.canvas.coords(self.sub_label, box_right + 8, h // 2 + 1)
+        else:
+            self.canvas.coords(self.label, 46, h // 2)
+        self.canvas.itemconfigure(self.label, fill=NAVY if checked else INK)
+
+    def _set_hover(self, on):
+        if self.hover == on:
+            return
+        self.hover = on
+        self._layout(force=True)
+
+    def _toggle(self, _event=None):
+        self.var.set(not self.var.get())
+        self._layout(force=True)
+        if self.on_change:
+            self.on_change()
+        return "break"
+
+    # -- 取值 / 赋值
+    def get(self) -> bool:
+        return bool(self.var.get())
+
+    def set(self, value):
+        self.var.set(bool(value))
+        self._layout(force=True)
+
+
 # ---------------------------------------------------------------- 圆角下拉框
 
 class RoundCombo(tk.Frame):
@@ -2393,11 +2496,17 @@ class ReportApp:
         # 06 水印（可选）
         self._section("06", "水印", "WATERMARK")
         body = self._card()
-        self._entry(body, 0, 0, "水印文字 Watermark Text", "watermark", span=2,
-                    hint="留空则不加，例如：LSPD · 内部资料", pad_right=0)
-        tk.Label(body, text="斜向稀疏平铺、15% 不透明度，压在页面最底层；右侧预览与 PDF / PNG / DOCX 同步",
-                 font=(FONT_CN, 9), bg=CARD, fg=MUTED, anchor="w").grid(
-            row=1, column=0, columnspan=2, sticky="ew")
+        self._entry(body, 0, 0, "水印文字 Watermark Text", "watermark",
+                    hint="留空则不加，例如：LSPD · 内部资料")
+        self.badge_wm_var = tk.BooleanVar(value=rx.BADGE_WATERMARK)
+        holder = self._holder(body, 0, 1, "图片水印 Image Watermark", pad_right=0)
+        self.badge_wm = CheckField(
+            holder, text="添加徽章底图水印", sub="· 20% 不透明度",
+            variable=self.badge_wm_var, on_change=self.schedule_preview)
+        self.badge_wm.pack(fill=tk.X)
+        tk.Label(body, text="文字水印斜向平铺 15%；图片水印为居中徽章 20%。两项同步作用于预览与导出。",
+                 font=(FONT_CN, 9), bg=CARD, fg=MUTED, anchor="w", justify="left",
+                 wraplength=600).grid(row=1, column=0, columnspan=2, sticky="ew")
 
         today = date.today()
         now = datetime.now()
@@ -2492,6 +2601,8 @@ class ReportApp:
             data["report_dt"] = self.report_dt.get()
         data["department"] = self.dept_var.get().strip() if hasattr(self, "dept_var") else rx.DEPARTMENTS[0]
         data["suspects"] = self.suspects.data() if hasattr(self, "suspects") else []
+        data["badge_watermark"] = (bool(self.badge_wm_var.get())
+                                   if hasattr(self, "badge_wm_var") else rx.BADGE_WATERMARK)
 
         officers = self.officers.data() if hasattr(self, "officers") else []
         data["officers"] = officers
@@ -2516,6 +2627,8 @@ class ReportApp:
     def clear_form(self):
         for widget in self.fields.values():
             widget.clear()
+        if hasattr(self, "badge_wm_var"):
+            self.badge_wm_var.set(False)
         self.dept_var.set(rx.DEPARTMENTS[0])
         now = datetime.now()
         self.report_dt.set(date.today(), now.strftime("%H:%M"))
