@@ -10,7 +10,10 @@ import os
 import re
 import sys
 import traceback
+import webbrowser
 from datetime import date, datetime
+from queue import Empty, SimpleQueue
+from threading import Thread
 from time import monotonic
 
 import tkinter as tk
@@ -20,11 +23,12 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageDraw, ImageFilter, ImageTk
 
 import report_export as rx
+from release_update import UpdateCheckError, check_for_update
 from report_export import resource_path
 
 APP_NAME = "洛圣都警察局报告填写器"
 APP_NAME_EN = "LOS SANTOS POLICE DEPARTMENT · REPORT GENERATOR"
-APP_VERSION = "v0.1.1"
+APP_VERSION = "v0.1.2"
 
 NAVY = "#0A2A43"
 NAVY_SOFT = "#17456A"
@@ -1975,8 +1979,9 @@ def play_opening_animation(root, on_complete):
 # ---------------------------------------------------------------- 主程序
 
 class ReportApp:
-    def __init__(self, root: tk.Tk, *, animate_startup=False):
+    def __init__(self, root: tk.Tk, *, animate_startup=False, check_updates_on_startup=False):
         self.root = root
+        self._check_updates_on_startup = check_updates_on_startup
         self.fields = {}
         self.last_dir = os.path.join(os.path.expanduser("~"), "Desktop")
         self.logo_path = resource_path(os.path.join("assets", "seal.png"))
@@ -1997,6 +2002,53 @@ class ReportApp:
     def _show_form(self):
         self._build()
         self.preview.schedule(400)
+        if self._check_updates_on_startup:
+            self.root.after_idle(lambda: self._check_for_updates(automatic=True))
+
+    def _check_for_updates(self, *, automatic=False):
+        if self.update_button.instate(["disabled"]):
+            return
+        self.update_button.configure(state=tk.DISABLED, text="检查中…")
+        results = SimpleQueue()
+
+        def fetch():
+            try:
+                results.put(check_for_update(APP_VERSION))
+            except UpdateCheckError as exc:
+                results.put(exc)
+
+        def finish():
+            try:
+                update = results.get_nowait()
+            except Empty:
+                self.root.after(100, finish)
+                return
+
+            self.update_button.configure(state=tk.NORMAL, text="检查更新")
+            if isinstance(update, UpdateCheckError):
+                if not automatic:
+                    messagebox.showwarning("检查更新", "暂时无法检查更新，请稍后再试。", parent=self.root)
+            elif update is None:
+                if not automatic:
+                    messagebox.showinfo(
+                        "检查更新", f"当前版本 {APP_VERSION}，暂无可下载的更新。", parent=self.root,
+                    )
+            else:
+                self.update_button.configure(
+                    text=f"新版 {update.version} · 下载",
+                    command=lambda: self._open_update_download(update.download_url),
+                )
+
+        Thread(target=fetch, daemon=True).start()
+        self.root.after(100, finish)
+
+    def _open_update_download(self, url):
+        try:
+            if webbrowser.open(url):
+                return
+        except (OSError, webbrowser.Error):
+            pass
+        messagebox.showwarning("无法打开下载链接", f"请在浏览器中打开以下地址：\n{url}", parent=self.root)
 
     # ------------------------------------------------------------ 外观
     def _set_icon(self):
@@ -2084,6 +2136,9 @@ class ReportApp:
         tk.Label(right, text=f"LSPD · {APP_VERSION}", font=(FONT_EN, 10), bg=CARD, fg=NAVY).pack(anchor="e")
         tk.Label(right, text="PDF / PNG / TXT / DOCX", font=(FONT_CN, 9), bg=CARD, fg=MUTED).pack(anchor="e", pady=(2, 0))
         tk.Label(right, text="OwenSalah-sk / OwenTydon", font=(FONT_EN, 8), bg=CARD, fg=MUTED).pack(anchor="e", pady=(3, 0))
+
+        self.update_button = ttk.Button(inner, text="检查更新", command=self._check_for_updates)
+        self.update_button.pack(side=tk.RIGHT, padx=(0, 12))
 
         tk.Frame(self.root, bg=NAVY, height=2).pack(fill=tk.X)
         tk.Frame(self.root, bg=GOLD, height=1).pack(fill=tk.X)
@@ -2604,7 +2659,7 @@ def main():
     except tk.TclError:
         pass
     resolve_fonts(root)
-    ReportApp(root, animate_startup=True)
+    ReportApp(root, animate_startup=True, check_updates_on_startup=True)
     root.deiconify()
     root.mainloop()
 

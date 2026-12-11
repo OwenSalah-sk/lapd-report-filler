@@ -27,6 +27,9 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
 
+      - name: Test update detection
+        run: python -m unittest discover -s tools -p test_release_update.py
+
       - name: Test the form and exports
         run: python tools/ui_flow_test.py
 

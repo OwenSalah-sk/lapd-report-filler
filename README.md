@@ -8,6 +8,8 @@
 
 Windows x64 用户可从 [Releases](https://github.com/OwenSalah-sk/lapd-report-filler/releases/latest) 下载 `LAPD-Report-Filler-windows-x64.exe`，双击即可启动，无需安装 Python。
 
+从 `v0.1.2` 起，应用启动后会在后台检查 GitHub 正式版，也可点右上角的「检查更新」。新版可用时，页眉会显示版本号与下载按钮。下载完成后，先关闭旧版，再启动新版 EXE。
+
 在 Windows 安装带 Tcl/Tk 的 Python，然后在项目目录运行：
 
 ```bat
@@ -21,7 +23,7 @@ python lapd_report_app.py
 
 | 区域 | 说明 |
 | --- | --- |
-| 顶部 | 中英文标题；右侧显示当前版本与可导出格式 |
+| 顶部 | 中英文标题；右侧显示当前版本、更新入口与可导出格式 |
 | 左侧表单 | 分 01 案件信息 / 02 所属部门与人员 / 03 涉案嫌疑人 / 04 目击者·报案人·受害人 / 05 案情详情，内容超出窗口时整列滚动 |
 | 右侧预览 | 按 A4 比例实时渲染整页报告，与 PDF / PNG 导出同一版式，带缩放与滚动 |
 | 底部工具条 | 四格式切换、示例、清空、导出报告、状态提示 |
@@ -78,6 +80,7 @@ python lapd_report_app.py
 ```text
 lapd_report_app.py   表单、交互与预览
 report_export.py     PDF、PNG、TXT 和 DOCX 的渲染与导出
+release_update.py    GitHub Release 版本与下载附件检查
 assets/              自备素材的文件名和放置说明
 示例输出/            空白报告示例，开发脚本也可在此生成预览
 tools/               开发自检与截图工具
@@ -97,6 +100,8 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed --name "洛圣都
 ```
 
 生成文件位于 `dist/`。依赖见 [requirements.txt](requirements.txt)。
+
+发布时，将 `lapd_report_app.py` 中的 `APP_VERSION` 与 GitHub Release 的版本标签保持一致，并将 Windows 构建产物以 `LAPD-Report-Filler-windows-x64.exe` 上传到正式版。附件可用后，旧版应用即可检测到更新。
 
 ## 许可
 
