@@ -381,6 +381,7 @@ class CheckField(tk.Frame):
         self.on_change = on_change
         self.border_color = BORDER
         self.hover = False
+        self.focused = False
         self._bg_photo = None
         self._box_photo = None
         self._last_key = None
@@ -402,6 +403,13 @@ class CheckField(tk.Frame):
         self.canvas.bind("<Button-1>", self._toggle)
         self.canvas.bind("<Enter>", lambda _e: self._set_hover(True))
         self.canvas.bind("<Leave>", lambda _e: self._set_hover(False))
+        # 键盘可达：Tab 能落到勾选框上，空格 / 回车切换
+        self.canvas.configure(takefocus=1)
+        self.canvas.bind("<space>", self._toggle)
+        self.canvas.bind("<Return>", self._toggle)
+        self.canvas.bind("<KP_Enter>", self._toggle)
+        self.canvas.bind("<FocusIn>", lambda _e: self._set_focus(True))
+        self.canvas.bind("<FocusOut>", lambda _e: self._set_focus(False))
         self.var.trace_add("write", lambda *_: self._layout(force=True))
 
     # -- 绘制
@@ -411,20 +419,21 @@ class CheckField(tk.Frame):
         if w < 8 or h < 8:
             return
         checked = bool(self.var.get())
-        active = checked or self.hover
-        key = (w, h, active, checked)
+        lit = self.hover or self.focused
+        active = checked or lit
+        key = (w, h, active, checked, self.focused, self.hover)
         if not force and key == self._last_key:
             return
         self._last_key = key
 
-        self.border_color = NAVY if checked else (NAVY_SOFT if self.hover else BORDER)
+        self.border_color = NAVY if checked else (NAVY_SOFT if lit else BORDER)
         self._bg_photo = rounded_photo(w, h, RADIUS, self.border_color)
         self.canvas.itemconfigure(self.bg_image, image=self._bg_photo)
 
         box = self.BOX
         self._box_photo = rounded_photo(
             box, box, 5,
-            NAVY if checked else ("#B9C6D4" if self.hover else BORDER),
+            NAVY if checked else ("#B9C6D4" if lit else BORDER),
             NAVY if checked else CARD, thickness=2)
         self.canvas.itemconfigure(self.box_image, image=self._box_photo)
         bx, by = 14, (h - box) // 2
@@ -450,6 +459,12 @@ class CheckField(tk.Frame):
         if self.hover == on:
             return
         self.hover = on
+        self._layout(force=True)
+
+    def _set_focus(self, on):
+        if self.focused == on:
+            return
+        self.focused = on
         self._layout(force=True)
 
     def _toggle(self, _event=None):
