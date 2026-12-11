@@ -150,20 +150,17 @@ def bi_plain(label: str) -> str:
 
 
 # 性别：界面下拉给的是「男 male / 女 female」，导出统一成 male / female
-SEX_OPTIONS = ["男 male", "女 female"]
+SEX_CHOICES = {"male": "男 male", "female": "女 female"}
 SEX_ZH = {"male": "男", "female": "女"}
 SEX_EN = {"male": "Male", "female": "Female"}
 
 
 def sex_key(raw) -> str:
-    """把任意写法归一成 male / female，识别不了给空串。"""
-    text = str(raw or "").strip()
-    if not text:
-        return ""
-    low = text.lower()
-    if "女" in text or low.startswith("f") or "famale" in low:
+    """将支持的性别标记归一成 male / female。"""
+    text = " ".join(str(raw or "").lower().split())
+    if text in ("female", "f", "famale", "女", "女 female"):
         return "female"
-    if "男" in text or low.startswith("m"):
+    if text in ("male", "m", "男", "男 male"):
         return "male"
     return ""
 
@@ -171,11 +168,6 @@ def sex_key(raw) -> str:
 def sex_short(raw) -> str:
     """中文短标注：男 / 女。"""
     return SEX_ZH.get(sex_key(raw), "")
-
-
-def sex_label(raw) -> str:
-    """英文表格里用：Male / Female。"""
-    return SEX_EN.get(sex_key(raw), "")
 
 # (左标签, 左字段, 右标签, 右字段)
 PAIR_ROWS = [
@@ -249,12 +241,16 @@ def _value(data: dict, key: str) -> str:
 
 def _first_officer(data: dict) -> str:
     """签字栏用第一名涉案警员的姓名。"""
+    for officer in data.get("officers") or ():
+        if isinstance(officer, dict):
+            name = str(officer.get("name") or "").strip()
+            if name:
+                return name
     raw = str(data.get("officer_name", "") or "").strip()
     for sep in ("；", ";", "、", "/"):
         if sep in raw:
             raw = raw.split(sep)[0]
             break
-    raw = re.sub(r"（[^）]*）\s*$", "", raw)
     return raw.strip() or EMPTY
 
 
