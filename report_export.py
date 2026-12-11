@@ -737,6 +737,8 @@ def export_pdf(path: str, data: dict, logo_path: str = None) -> str:
         canvas.saveState()
         # 背景徽章水印：居中、半透明、压在所有内容之下（data["badge_watermark"] 为假时不画）
         if _badge_on(data) and logo_path and os.path.exists(logo_path):
+            # 透明度包在独立的图形状态里，避免叠加到后面的文字水印上
+            canvas.saveState()
             try:
                 wm = 150 * mm
                 canvas.setFillAlpha(BADGE_ALPHA)
@@ -752,6 +754,8 @@ def export_pdf(path: str, data: dict, logo_path: str = None) -> str:
                 )
             except Exception:
                 pass
+            finally:
+                canvas.restoreState()
         # 斜向文字水印：整页平铺
         if tw_layer is not None:
             from reportlab.lib.utils import ImageReader

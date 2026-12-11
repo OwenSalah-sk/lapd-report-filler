@@ -468,6 +468,8 @@ class CheckField(tk.Frame):
         self._layout(force=True)
 
     def _toggle(self, _event=None):
+        # 先拿焦点再切值：否则鼠标点完焦点还留在别的输入框，空格会打到输入框里
+        self.canvas.focus_set()
         self.var.set(not self.var.get())
         self._layout(force=True)
         if self.on_change:
