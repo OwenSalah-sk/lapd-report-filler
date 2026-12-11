@@ -10,7 +10,7 @@ import os
 import re
 import traceback
 import webbrowser
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
 from time import monotonic
@@ -328,8 +328,24 @@ class RoundInput(tk.Frame):
             self._show_hint()
         self._changed()
 
+    def _page_canvas(self):
+        """往上找承载表单的滚动画布，多行框里的滚轮交给它，页面才会动。"""
+        parent = self.master
+        while parent is not None:
+            if isinstance(parent, tk.Canvas):
+                try:
+                    if str(parent.cget("yscrollcommand")):
+                        return parent
+                except tk.TclError:
+                    pass
+            parent = getattr(parent, "master", None)
+        return None
+
     def _wheel(self, event):
-        self.widget.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        RoundCombo.close_all()
+        canvas = self._page_canvas()
+        if canvas is not None:
+            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
         return "break"
 
     def _changed(self):
@@ -367,64 +383,49 @@ class RoundInput(tk.Frame):
 # ---------------------------------------------------------------- 圆角下拉框
 
 class RoundCombo(tk.Frame):
-    """把 ttk.Combobox 放进圆角容器，视觉上与其它输入框一致。"""
+    """圆角下拉框：闭合态与输入框同一套描边，展开列表也是同款白底圆角卡片。"""
+
+    ROW_H = 34
+    _open = set()          # 当前展开着面板的实例，切换窗口 / 滚动时要统一收起
 
     def __init__(self, parent, values, variable, on_change=None, bg=CARD, width=180, hint=""):
         super().__init__(parent, bg=bg)
-        self._photo = None
-        self.border_color = BORDER
-        self.hint = hint
-        self.on_change = on_change
+        self.values = list(values)
         self.var = variable
-        self._text = tk.StringVar()
-        self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0, height=38, width=width)
+        self.on_change = on_change
+        self.hint = hint
+        self.border_color = BORDER
+        self._photo = None
+        self._popup = None
+
+        self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0, height=38,
+                                width=width, cursor="hand2")
         self.canvas.pack(fill=tk.BOTH, expand=True)
         self.background = self.canvas.create_image(0, 0, anchor="nw")
 
-        self.combo = ttk.Combobox(
-            self.canvas, textvariable=self._text, values=values, state="readonly",
-            font=(FONT_CN, 10), style="Rounded.TCombobox",
-        )
-        self.window = self.canvas.create_window(14, 19, window=self.combo, anchor="w", width=80)
+        self.text = tk.Label(self.canvas, text="", bg=CARD, fg=TEXT, anchor="w",
+                             font=(FONT_CN, 10), bd=0, cursor="hand2")
+        self.window = self.canvas.create_window(14, 19, window=self.text, anchor="w", width=80)
         self.arrow = self.canvas.create_text(0, 0, text="▾", fill=NAVY,
                                              font=(FONT_EN, 9, "bold"))
-        self.canvas.tag_bind(self.arrow, "<Button-1>", lambda _e: self._popup())
 
-        self.combo.bind("<<ComboboxSelected>>", self._picked)
-        self.combo.bind("<FocusIn>", lambda _e: self._set_border(NAVY))
-        self.combo.bind("<FocusOut>", lambda _e: self._set_border(BORDER))
+        self.canvas.bind("<Button-1>", lambda _e: self.open())
+        self.canvas.tag_bind(self.arrow, "<Button-1>", lambda _e: self.open())
+        self.text.bind("<Button-1>", lambda _e: self.open())
         self.canvas.bind("<Configure>", lambda _e: self._layout())
-        self.var.trace_add("write", lambda *_: self._sync(hint=hint))
-        self._sync(hint=hint)
+        self.var.trace_add("write", lambda *_: self._sync_text())
+        self.winfo_toplevel().bind("<Button-1>", self._outside_click, add="+")
 
-    def _sync(self, hint=None):
-        """把外部变量的值同步到下拉框；空值时铺浅色占位提示。"""
-        hint = self.hint if hint is None else hint
-        value = str(self.var.get() or "").strip()
-        if value:
-            if self._text.get() != value:
-                self._text.set(value)
-            self.combo.configure(style="Rounded.TCombobox")
-        else:
-            self._text.set(hint if hint else "")
-            self.combo.configure(style="HintRounded.TCombobox" if hint else "Rounded.TCombobox")
+        # 键盘支持：展开后 ↑↓ 移动、回车选中、Esc 收起；关闭时不拦截按键
+        top = self.winfo_toplevel()
+        top.bind("<Down>", lambda _e: self._key_arrow(1), add="+")
+        top.bind("<Up>", lambda _e: self._key_arrow(-1), add="+")
+        top.bind("<Return>", lambda _e: self._key_enter(), add="+")
+        top.bind("<KP_Enter>", lambda _e: self._key_enter(), add="+")
+        top.bind("<Escape>", lambda _e: self._key_escape(), add="+")
+        self._sync_text()
 
-    def _picked(self, _event=None):
-        value = self._text.get()
-        if self.hint and value == self.hint:
-            value = ""
-        if value != self.var.get():
-            self.var.set(value)
-        self._sync()
-        if self.on_change:
-            self.on_change()
-
-    def _popup(self):
-        try:
-            self.combo.tk.call("ttk::combobox::Post", self.combo)
-        except tk.TclError:
-            self.combo.event_generate("<Button-1>")
-
+    # -- 外框
     def _layout(self):
         w = self.canvas.winfo_width()
         h = self.canvas.winfo_height()
@@ -432,13 +433,190 @@ class RoundCombo(tk.Frame):
             return
         self._photo = rounded_photo(w, h, RADIUS, self.border_color)
         self.canvas.itemconfigure(self.background, image=self._photo)
-        self.canvas.coords(self.window, 14, h // 2)
-        self.canvas.itemconfigure(self.window, width=max(40, w - 46), height=24)
+        self.canvas.coords(self.window, 16, h // 2)
+        self.canvas.itemconfigure(self.window, width=max(30, w - 44), height=24)
         self.canvas.coords(self.arrow, w - 20, h // 2)
 
     def _set_border(self, color):
+        if self.border_color == color:
+            return
         self.border_color = color
         self._layout()
+
+    def _sync_text(self):
+        value = str(self.var.get() or "").strip()
+        self.text.configure(text=value or self.hint, fg=TEXT if value else MUTED)
+
+    # -- 展开列表：自绘圆角卡片，和输入框同一套描边
+    # 透明色取近白，边缘抗锯齿混色和白色背景几乎无差，不会出现彩色描边
+    BGKEY = "#FDFDFD"
+
+    def _card_image(self, width, height):
+        scale = 4
+        img = Image.new("RGB", (width * scale, height * scale), self.BGKEY)
+        draw = ImageDraw.Draw(img)
+        pad = 2 * scale
+        draw.rounded_rectangle(
+            [pad, pad, width * scale - pad - 1, height * scale - pad - 1],
+            radius=RADIUS * scale, fill=CARD, outline=BORDER, width=2 * scale,
+        )
+        img = img.resize((width, height), Image.LANCZOS)
+        return ImageTk.PhotoImage(img)
+
+    def _popup_size(self):
+        width = max(90, self.canvas.winfo_width())
+        height = len(self.values) * self.ROW_H + 12
+        return width, height
+
+    def open(self):
+        if self._popup is not None and self._popup.winfo_exists():
+            self.close()
+            return
+        RoundCombo.close_all()          # 同时只留一个展开的面板
+        self._set_border(NAVY)
+        width, height = self._popup_size()
+
+        pop = tk.Toplevel(self)
+        pop.withdraw()
+        pop.overrideredirect(True)
+        pop.configure(bg=self.BGKEY)
+        try:
+            pop.attributes("-transparentcolor", self.BGKEY)
+        except tk.TclError:
+            pop.configure(bg=CARD)
+
+        card = tk.Canvas(pop, bg=self.BGKEY, highlightthickness=0, bd=0,
+                         width=width, height=height, cursor="hand2")
+        card.pack()
+        self._card_photo = self._card_image(width, height)
+        card.create_image(0, 0, image=self._card_photo, anchor="nw")
+
+        current = str(self.var.get() or "").strip()
+        self._active = self.values.index(current) if current in self.values else 0
+        self._slots = []
+        for idx, value in enumerate(self.values):
+            top = 6 + idx * self.ROW_H
+            hl = card.create_rectangle(3, top + 1, width - 4, top + self.ROW_H - 1,
+                                       fill="#EDF1F6", outline="",
+                                       state="normal" if idx == self._active else "hidden")
+            label = card.create_text(14, top + self.ROW_H // 2, text=value, anchor="w",
+                                     font=(FONT_CN, 10),
+                                     fill=NAVY if idx == self._active else TEXT)
+            card.tag_raise(label)
+            for tag in (hl, label):
+                card.tag_bind(tag, "<Button-1>", lambda _e, v=value: self._pick(v))
+                card.tag_bind(tag, "<Enter>", lambda _e, i=idx: self._set_active(i))
+            self._slots.append((hl, label))
+
+        pop.bind("<Escape>", lambda _e: self.close())
+        self._popup = pop
+        self._popup_card = card
+        RoundCombo._open.add(self)
+        self._anchor_y = self.canvas.winfo_rooty()
+        self.after(220, self._watch_anchor)
+        pop.deiconify()
+        self._place()
+        pop.update_idletasks()
+        try:
+            pop.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        pop.lift()
+
+    def _place(self):
+        if self._popup is None or not self._popup.winfo_exists():
+            return
+        if not self.winfo_ismapped():
+            self.after(30, self._place)
+            return
+        width, height = self._popup_size()
+        x = self.canvas.winfo_rootx() - 1
+        y = self.canvas.winfo_rooty() + self.canvas.winfo_height() + 3
+        if y + height > self.winfo_screenheight() - 10:
+            above = self.canvas.winfo_rooty() - height - 3
+            y = above if above > 10 else max(10, self.winfo_screenheight() - height - 10)
+        self._popup.geometry(f"{width}x{height}+{x}+{y}")
+
+    def _watch_anchor(self):
+        """页面滚动或窗口移动后，面板不再贴着控件，直接收起。"""
+        if not self._is_open():
+            return
+        try:
+            moved = self.canvas.winfo_rooty() != getattr(self, "_anchor_y", None)
+        except tk.TclError:
+            moved = True
+        if moved:
+            self.close()
+            return
+        self.after(220, self._watch_anchor)
+
+    def _pick(self, value):
+        self.var.set(value)
+        self.close()
+        if self.on_change:
+            self.on_change()
+
+    # -- 高亮与键盘
+    def _is_open(self):
+        return self._popup is not None and self._popup.winfo_exists()
+
+    def _set_active(self, index):
+        if not self._is_open() or not self._slots:
+            return
+        self._active = max(0, min(index, len(self._slots) - 1))
+        for idx, (hl, label) in enumerate(self._slots):
+            on = idx == self._active
+            self._popup_card.itemconfigure(hl, state="normal" if on else "hidden")
+            self._popup_card.itemconfigure(label, fill=NAVY if on else TEXT)
+
+    def _key_arrow(self, step):
+        if not self._is_open():
+            return None
+        if self.values:
+            self._set_active((self._active + step) % len(self.values))
+        return "break"
+
+    def _key_enter(self):
+        if not self._is_open():
+            return None
+        if 0 <= self._active < len(self.values):
+            self._pick(self.values[self._active])
+        return "break"
+
+    def _key_escape(self):
+        if not self._is_open():
+            return None
+        self.close()
+        return "break"
+
+    def close(self):
+        RoundCombo._open.discard(self)
+        self._set_border(BORDER)
+        if self._popup is not None and self._popup.winfo_exists():
+            self._popup.destroy()
+        self._popup = None
+
+    @classmethod
+    def close_all(cls):
+        for inst in list(cls._open):
+            try:
+                inst.close()
+            except tk.TclError:
+                cls._open.discard(inst)
+
+    def _outside_click(self, event):
+        if self._popup is None or not self._popup.winfo_exists():
+            return
+        if ChargeField._within(event.widget, self._popup) or ChargeField._within(event.widget, self):
+            return
+        self.close()
+
+    # -- 取值 / 赋值
+    def get(self) -> str:
+        return str(self.var.get() or "").strip()
+
+    def set(self, value):
+        self.var.set(value if value else "")
 
 
 # ---------------------------------------------------------------- 颜色与悬停
@@ -742,6 +920,14 @@ class CalendarPopup(tk.Toplevel):
         self._build()
         self.bind("<Escape>", lambda _e: self._close())
         self.bind("<Button-1>", self._outside_click, add="+")
+        # 键盘：←→ 改日期，↑↓ 改一周，PageUp/PageDown 换月，Home 回今天，回车选中
+        for seq, step in (("<Left>", -1), ("<Right>", 1), ("<Up>", -7), ("<Down>", 7)):
+            self.bind(seq, lambda _e, s=step: self._move_days(s))
+        self.bind("<Prior>", lambda _e: self._shift(-1))
+        self.bind("<Next>", lambda _e: self._shift(1))
+        self.bind("<Home>", lambda _e: self._pick_today())
+        self.bind("<Return>", lambda _e: self._pick_selected())
+        self.bind("<KP_Enter>", lambda _e: self._pick_selected())
         self.after(10, self._place)
         try:
             self.grab_set()
@@ -836,6 +1022,20 @@ class CalendarPopup(tk.Toplevel):
             self.on_pick(date(self.view.year, self.view.month, cell.day))
         self._close()
 
+    def _move_days(self, delta):
+        target = self.selected + timedelta(days=delta)
+        self.selected = target
+        if (target.year, target.month) != (self.view.year, self.view.month):
+            self.view = date(target.year, target.month, 1)
+        self._refresh()
+        return "break"
+
+    def _pick_selected(self):
+        if self.selected:
+            self.on_pick(self.selected)
+        self._close()
+        return "break"
+
     def _place(self):
         self.update_idletasks()
         w = max(self.winfo_width(), self.winfo_reqwidth())
@@ -849,7 +1049,10 @@ class CalendarPopup(tk.Toplevel):
             above = self.master.winfo_rooty() - h - 4
             y = above if above > 8 else max(8, sh - h - 8)
         self.geometry(f"+{x}+{y}")
-        self.focus_set()
+        try:
+            self.focus_force()
+        except tk.TclError:
+            self.focus_set()
 
     def _outside_click(self, event):
         x, y = event.x_root, event.y_root
@@ -2141,42 +2344,6 @@ class ReportApp:
         except tk.TclError:
             pass
 
-        def _combo_style(name, fg):
-            style.configure(
-                name,
-                fieldbackground=CARD, background=CARD, foreground=fg,
-                arrowcolor=NAVY, bordercolor=CARD, lightcolor=CARD, darkcolor=CARD,
-                padding=2, relief="flat",
-            )
-            style.map(
-                name,
-                fieldbackground=[("readonly", CARD)],
-                background=[("readonly", CARD)],
-                foreground=[("readonly", fg)],
-                selectbackground=[("readonly", CARD)],
-                selectforeground=[("readonly", fg)],
-                bordercolor=[("focus", CARD)],
-            )
-            style.layout(
-                name,
-                [
-                    ("Combobox.field", {
-                        "sticky": "nswe",
-                        "children": [
-                            ("Combobox.padding", {
-                                "expand": "1",
-                                "sticky": "nswe",
-                                "children": [("Combobox.textarea", {"sticky": "nswe"})],
-                            }),
-                        ],
-                    }),
-                ],
-            )
-
-        _combo_style("Rounded.TCombobox", TEXT)
-        # 未选择时显示浅色的占位提示，和输入框的 hint 一致
-        _combo_style("HintRounded.TCombobox", MUTED)
-
         style.configure(
             "LSPD.Vertical.TScrollbar",
             background="#C8D2DD", troughcolor=PREVIEW_BG, bordercolor=PREVIEW_BG,
@@ -2272,7 +2439,13 @@ class ReportApp:
         self._bind_wheel(self.form)
         self.root.bind("<Button-1>", self._form_click, add="+")
         self.root.bind("<MouseWheel>", self._wheel_anywhere, add="+")
+        self.root.bind("<FocusOut>", self._on_root_focus_out, add="+")
         self.root.after(120, self._start_focus)
+
+    def _on_root_focus_out(self, event):
+        """整个窗口失焦（切到别的程序）时把展开的下拉收起。"""
+        if event.widget is self.root:
+            RoundCombo.close_all()
 
     def _split_start(self, event):
         self._drag_origin = event.x_root - self.left.winfo_width()
@@ -2304,6 +2477,7 @@ class ReportApp:
         # 窗口未激活时不响应滚轮，避免鼠标悬停时被其它窗口的滚动带走
         if self.root.focus_displayof() is None:
             return "break"
+        RoundCombo.close_all()      # 展开的下拉不该跟着页面浮在原处
         self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
         return "break"
 
@@ -2314,6 +2488,7 @@ class ReportApp:
         # 多行文本自己滚，不抢
         if isinstance(event.widget, tk.Text):
             return
+        RoundCombo.close_all()
         try:
             edge = self.splitter.winfo_rootx() + self.splitter.winfo_width() // 2
         except (AttributeError, tk.TclError):
