@@ -1,0 +1,47 @@
+﻿洛圣都警察局 / LOS SANTOS POLICE DEPARTMENT
+刑事案件 / 事件报告 · CRIME / INCIDENT REPORT
+==========================================================================
+部门 / 指挥单位 - DEPARTMENT / COMMAND
+    中央行动局 Central Bureau
+
+案件编号 - DR NUMBER
+    —
+案件类别 - CRIME / INCIDENT TYPE
+    —
+事发时间 - DATE / TIME OF OCCURRENCE
+    —
+报告时间 - DATE / TIME OF REPORT
+    —
+事发地点 - LOCATION / ADDRESS
+    —
+辖区 / 分区 - AREA / DIVISION
+    —
+经办警员 - REPORTING OFFICER
+    —
+警号 - SERIAL NUMBER
+    —
+报案人 / 受害人 - VICTIM / REPORTING PARTY
+    —
+目击者 - WITNESS
+    —
+
+涉案嫌疑人 - SUSPECTS
+--------------------------------------------------------------------------
+未确认嫌疑人 / No suspect identified.
+
+涉案财物 / 车辆 - PROPERTY / VEHICLE INVOLVED
+--------------------------------------------------------------------------
+—
+
+案情经过 - NARRATIVE
+--------------------------------------------------------------------------
+—
+
+处置 / 后续建议 - DISPOSITION / FOLLOW-UP ACTION
+--------------------------------------------------------------------------
+—
+
+--------------------------------------------------------------------------
+经办警员签字 - REPORTING OFFICER SIGNATURE: ______________________
+审核警司 - REVIEWING SUPERVISOR:        ______________________
+Generated: 12/11/2026 11:47  |  Los Santos Police Department · Report Generator
